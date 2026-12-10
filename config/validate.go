@@ -17,6 +17,14 @@ import (
 // configuration can be used. It checks syntax and ranges; it does not contact
 // the network.
 func Validate(c Config) []string {
+	return validate(c, false)
+}
+
+// validate is Validate. With shared set, it checks a configuration that is
+// published rather than run: the checks that depend on this instance's own
+// listener are skipped (the TLS files, and that auth needs tls_addr). Each replica
+// runs the full check with its own settings when it applies the snapshot.
+func validate(c Config, shared bool) []string {
 	var errs []string
 	add := func(format string, args ...any) {
 		errs = append(errs, fmt.Sprintf(format, args...))
@@ -42,7 +50,7 @@ func Validate(c Config) []string {
 	validListen("tls_addr", c.TLSAddr, false)
 	validListen("metrics_addr", c.MetricsAddr, false)
 
-	if c.TLSAddr != "" {
+	if c.TLSAddr != "" && !shared {
 		if c.TLSCert == "" || c.TLSKey == "" {
 			add("tls_addr: tls_cert and tls_key are required")
 		} else {
@@ -133,7 +141,7 @@ func Validate(c Config) []string {
 	}
 
 	if c.Auth.Enabled {
-		if c.TLSAddr == "" {
+		if c.TLSAddr == "" && !shared {
 			add("auth.enabled: requires tls_addr; credentials are only accepted over TLS")
 		}
 		if len(c.Auth.Users) == 0 {

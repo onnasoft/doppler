@@ -163,3 +163,18 @@ func TestReloadInStandaloneStillAppliesFileACL(t *testing.T) {
 		t.Fatalf("standalone reload did not apply the file ACL: %q", c.ACL.Default)
 	}
 }
+
+// A published configuration with auth is valid even though the publisher has no
+// TLS listener: replicas with a TLS listener accept it, and any replica without
+// one refuses it when it applies the snapshot.
+func TestValidateSharedAllowsAuthWithoutLocalTLS(t *testing.T) {
+	doc := []byte("ACL:\n  default: block\nauth:\n  enabled: true\n  users:\n    julio: \"$2a$10$LVzaC8Dg5w6HeJGvaY9VsepX7EqECaQVgTlzAMVUCqjdlj5yxQYaS\"\n")
+	if err := ValidateShared(doc); err != nil {
+		t.Fatalf("valid shared auth refused: %v", err)
+	}
+	local := defaults()
+	local.Auth = Auth{Enabled: true, Users: map[string]string{"julio": "x"}}
+	if errs := Validate(local); len(errs) == 0 {
+		t.Fatal("local auth without tls_addr accepted")
+	}
+}

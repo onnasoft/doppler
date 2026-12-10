@@ -130,7 +130,7 @@ func ValidateShared(doc []byte) error {
 	if err != nil {
 		return err
 	}
-	if errs := Validate(withShared(defaults(), shared)); len(errs) > 0 {
+	if errs := validate(withShared(defaults(), shared), true); len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
