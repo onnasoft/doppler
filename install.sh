@@ -128,18 +128,37 @@ fi
 install -m 0644 "$stage/proxy.pac" "$conf_dir/proxy.pac"
 install -m 0644 "$stage/$app.service" /etc/systemd/system/$app.service
 
-# TLS certificate: generated once and kept on reinstall. If DOPPLER_TLS_NAMES
-# lists names the certificate does not cover yet, it is generated again. That
-# also replaces the CA, so replicas that trust the old ca.crt must be given the
-# new one.
+# TLS certificate: generated once and kept on reinstall. It is generated again
+# when:
+#   - the files are missing;
+#   - DOPPLER_TLS_NAMES lists names the certificate does not cover;
+#   - there is no ca.crt, which means it was made before ca.crt existed, and the
+#     certificate was made by gen-certs.sh (its issuer is the Doppler local CA).
+# Generating again also replaces the CA, so replicas that trust the old ca.crt
+# must be given the new one. A certificate that gen-certs.sh did not make is
+# never replaced.
 cert_covers() {
   openssl x509 -in "$cert_dir/tls.crt" -noout -text 2>/dev/null |
     grep -Eq "(DNS|IP Address):$1(,|\$)"
 }
+made_by_gen_certs() {
+  openssl x509 -in "$cert_dir/tls.crt" -noout -issuer 2>/dev/null |
+    grep -q "Doppler local CA"
+}
 regenerate=0
 if [ ! -f "$cert_dir/tls.crt" ] || [ ! -f "$cert_dir/tls.key" ]; then
   regenerate=1
-elif [ -n "${DOPPLER_TLS_NAMES:-}" ]; then
+elif [ ! -f "$cert_dir/ca.crt" ]; then
+  if made_by_gen_certs; then
+    echo "The certificate was made before ca.crt existed; generating a new certificate and CA."
+    echo "Clients and replicas that trusted the old certificate must be given the new one."
+    regenerate=1
+  else
+    echo "warning: $cert_dir/ca.crt is missing and tls.crt was not made by gen-certs.sh; leaving it as it is."
+    echo "Replicas that copy from this instance need its CA as sync.ca_file."
+  fi
+fi
+if [ "$regenerate" -eq 0 ] && [ -n "${DOPPLER_TLS_NAMES:-}" ] && [ -f "$cert_dir/tls.crt" ]; then
   for name in $(printf '%s' "$DOPPLER_TLS_NAMES" | tr ',' ' '); do
     if ! cert_covers "$name"; then
       echo "The certificate does not cover $name; generating a new one..."

@@ -672,7 +672,7 @@ Not done:
 - [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations. Install new replicas with the current key (see [Install as a replica](#install-as-a-replica))
 - [x] Replicas that serve copies can be added with the installer or `set-replica.sh` (`DOPPLER_SERVE_NAME`, `DOPPLER_SERVE_TOKEN_SHA256`); reinstalling keeps them. Tested: a served replica added and then the replica reinstalled, and the downstream replica still received version 16 through it
 - [x] The installer issues a certificate for the names replicas use: `DOPPLER_TLS_NAMES` adds them to the certificate, and the certificate is generated again when it does not cover them (see [Install as a replica](#install-as-a-replica))
-- [ ] Installations made before the `ca.crt` change need `gen-certs.sh` run again
+- [x] Installations made before the `ca.crt` change: the installer generates a new certificate and CA when it finds a `tls.crt` made by `gen-certs.sh` and no `ca.crt`. It does not touch a certificate it did not make, and prints a warning instead. Clients that trusted the old certificate, and replicas that need the new CA, must be updated
 - [ ] Metrics are off by default (`metrics_addr` must be set)
 - [ ] `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history
 - [ ] `set-replica.sh` does not accept IPv6 literals in the source URL
