@@ -152,4 +152,3 @@ Una alerta sobre `doppler_config_age_seconds` permite detectar réplicas desactu
 ## Pendiente
 
 - Certificados generados con la versión anterior de `gen-certs.sh`: no traen `ca.crt`. El instalador no los regenera; hay que volver a generarlos.
-- La parada ordenada del master espera a los manejadores del flujo abiertos, así que tarda unos segundos si hay réplicas conectadas.

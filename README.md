@@ -512,39 +512,79 @@ Doppler is a command-line proxy configured through YAML. It runs as a systemd se
 
 It has no graphical interface and no administrative API. Its management is done through the configuration file, `SIGHUP` reloads, and the access log and metrics endpoints.
 
-## Configuration distribution (planned)
+## Configuration distribution
 
-A master instance holds the shared configuration. Replica instances download it, receive changes in real time, and keep serving with their last accepted copy if the master or every source is unavailable. Design: [docs/config-distribution.md](docs/config-distribution.md).
+A master instance holds the shared configuration and signs every version. Replicas download it, verify the signature with the master's public key, and keep serving their last accepted copy if the master and every source are unavailable. Design details: [docs/config-distribution.md](docs/config-distribution.md).
 
-- [x] Signed configuration snapshots (Ed25519): signing and verification in `internal/snapshot`, key generation and signing with `cmd/snapshot`.
-- [x] Replicas pin the master's public key and verify every snapshot they download. The running service fetches from `sync.sources` at startup and every `sync.poll_seconds`, verifies each snapshot, and activates it only if it is newer and valid. The master serves `GET /config` over TLS to replicas that present a token listed in `sync.replicas`. Replicas trust the master through `sync.ca_file`, which takes the CA certificate `ca.crt` that `scripts/gen-certs.sh` writes next to `tls.crt`. The server certificate stays `CA:FALSE`, so clients that trust it directly keep working. The CA key is deleted after signing. Installations made before this change have no `ca.crt`; run `gen-certs.sh` again to get one (this replaces `tls.crt`, so clients that trust the old certificate must be updated).
-- [x] Monotonic version numbers: a replica never accepts an older version. Enforced by `snapshot.Tracker`, which also rejects equal versions and invalid signatures without changing the accepted snapshot. The running service does not use it yet.
-- [x] Shared and local settings separated; listener addresses, certificates and `public_host` stay local.
-- [x] Persistent connection (Server-Sent Events over HTTPS, `GET /config/stream`) for real-time changes, with reconnection and backoff. Every wait is capped at one hour.
-- [x] Polling fallback when the stream is unavailable: sources without a stream are polled every `sync.poll_seconds` (1 to 3600).
-- [x] Replicas serve their last accepted snapshot on `GET /config`, to replicas listed in their `sync.replicas`, so other replicas can copy it. A replica serves nothing until it has accepted a snapshot.
-- [x] Last accepted snapshot saved to disk (`sync.state_file`, default `/var/lib/doppler/snapshot.json`); restarts work without the master, and a restarted replica refuses anything older than the saved version. A saved file that fails verification is not used.
-- [x] Cold start without a snapshot: deny all until synchronized.
-- [x] Key rotation through the signed channel (`key_next`). The rotation snapshot is signed with the current key and names the next one; replicas switch from the following snapshot on. Procedure below.
-- [x] Per-replica tokens for the stream: the same tokens and TLS-only rule as `GET /config`. Read-only: replicas can only read.
-- [x] Metrics: config version, age of the last sync, sync errors by reason (see [Metrics](#metrics)).
+### What is shared
+
+Shared settings are `ACL`, `auth` (users as bcrypt hashes, password policy), `limit`, `idle_timeout`, `max_tunnel_seconds`, `max_connections`, `access_log` and `metrics_allow`. Listeners, certificates, `public_host`, `pac_port`, `metrics_addr` and everything under `sync` stay local. `ACL.default` must be written explicitly in the shared configuration: a missing value would fail open.
+
+### How it works
+
+- **Snapshot.** A JSON document `{version, issued_at, config, key_next, signature}`. `config` is the shared YAML text. The signature (Ed25519) covers the version, the issue time, a SHA-256 digest of `config`, and `key_next` when present.
+- **Master.** Serves the snapshot in the file named by `sync.snapshot_file` on `GET /config`, and streams changes on `GET /config/stream` (Server-Sent Events). `sync.replicas` maps each replica name to the SHA-256 of its token. Both endpoints work over TLS only, with `Authorization: Bearer <token>`: plain HTTP gets `403`, a wrong or missing token gets `401`.
+- **Replica.** Sets `sync.sources` (URLs of the master or of another replica, tried in order), `sync.public_key` (the master's key, pinned), `sync.token`, and optionally `sync.ca_file`. It follows the stream of the first source that offers one. A source without a stream is polled every `sync.poll_seconds` (1 to 3600, default 60). After a failure or a closed stream, it retries with a wait that starts at 1 second and doubles up to `poll_seconds`, never more than one hour.
+- **Acceptance.** A snapshot is applied only if its signature verifies with the current key, its version is higher than the accepted one, `key_next` (if any) is a valid, different key, the configuration passes the same validation as startup, and the snapshot is saved to disk before it becomes active. A failed save restores the previous configuration.
+- **Persistence.** The accepted snapshot and the chain of key rotations are saved in `sync.state_file` (default `/var/lib/doppler/snapshot.json`, mode `0600`). No private or public key is stored: on start, the replica verifies the chain from the key in its own configuration. A state file that does not verify is not used.
+- **Cold start.** A replica with no valid saved snapshot denies all traffic until it synchronizes.
+- **Serving copies.** A replica serves its last accepted snapshot on `GET /config` and `GET /config/stream` to the replicas listed in its own `sync.replicas`. It serves nothing until it has accepted a snapshot. The receiving replica verifies the signature with the master's key, so a copy is as trusted as one from the master.
+- **Shutdown.** Open streams are closed when the service stops, so the stop does not wait for replicas.
+
+### Setting up a master
+
+```sh
+go run ./cmd/snapshot keygen -dir /etc/doppler/master          # master.pub and master.key
+go run ./cmd/snapshot token -name replica-a                     # prints the token, and a hash for sync.replicas
+```
+
+Add to the master's `/etc/doppler/config.yml`:
+
+```yaml
+sync:
+  snapshot_file: "/etc/doppler/snapshot.json"
+  replicas:
+    replica-a: "<sha-256 of the token>"
+```
+
+Then publish a configuration (see [Publishing a configuration](#publishing-a-configuration)).
+
+### Setting up a replica
+
+The installer does this when given the master's details; see [Install as a replica](#install-as-a-replica). By hand, the replica's `sync` block is:
+
+```yaml
+sync:
+  sources:
+    - "https://master.example.com:5443/config"
+  public_key: "<master.pub>"
+  token: "<token>"
+  poll_seconds: 60
+  state_file: "/var/lib/doppler/snapshot.json"
+  ca_file: "/etc/doppler/master-ca.crt"   # only when the master uses a private CA
+```
+
+`scripts/set-replica.sh CONFIG` writes that block from the `DOPPLER_MASTER_*` and `DOPPLER_SYNC_TOKEN` variables. It replaces an existing `sync` block, and refuses to edit one that has `sync.replicas`, because that block belongs to a master.
 
 ### Publishing a configuration
 
-The master serves the file named by `sync.snapshot_file`. To publish a change, edit the shared configuration and run:
+The master serves the file named by `sync.snapshot_file`. To publish a change, edit the shared configuration file and run:
 
 ```sh
 go run ./cmd/snapshot publish -key /etc/doppler/master/master.key \
-  -config config.yml -out /etc/doppler/snapshot.json
+  -config shared.yml -out /etc/doppler/snapshot.json
 ```
 
-`publish` picks the next version (one more than the file holds), validates the configuration the way a replica does, signs it, and replaces the file atomically. It refuses to:
+`publish` picks the next version (one more than the file holds), validates the configuration, signs it, checks the signature, and replaces the file atomically. The new file takes the owner of the file it replaces, or of its directory, so the service can read it even though `publish` runs as root. It refuses to:
 
-- publish a configuration a replica would reject (for example, without an explicit `ACL.default`);
+- publish a configuration a replica would reject, such as one without an explicit `ACL.default`;
 - publish a configuration identical to the published one, unless `-force` is given;
-- replace a file that is not a snapshot, or that was signed by another key.
+- replace a file that is not a snapshot, or one signed by another key;
+- use a version that is not higher than the published one, unless `-version` is given.
 
-Keep the snapshot file. Versions come from it: if it is deleted, the next publish starts again at version 1, and replicas refuse versions they have already passed. Use `-version N` only to set a higher number on purpose.
+Keep the snapshot file: versions come from it. If it is deleted, the next publish starts again at version 1, and replicas refuse versions they have already passed.
+
+Enabling `auth` in the shared configuration is accepted by `publish` even on a master without TLS, because the rule depends on each replica. A replica without `tls_addr` refuses the snapshot when it applies it and keeps its previous configuration.
 
 ### Rotating the master key
 
@@ -552,15 +592,42 @@ Keep the snapshot file. Versions come from it: if it is deleted, the next publis
 # 1. New key pair, kept on the master only
 go run ./cmd/snapshot keygen -dir /etc/doppler/master-new
 
-# 2. Rotation snapshot: signed with the current key, announces the new one
-go run ./cmd/snapshot sign -key /etc/doppler/master/master.key \
-  -next /etc/doppler/master-new/master.pub -config config.yml -version N+1 -out snapshot.json
+# 2. Rotation snapshot: signed with the current key and announces the new one
+go run ./cmd/snapshot publish -key /etc/doppler/master/master.key \
+  -next /etc/doppler/master-new/master.pub -config shared.yml -out /etc/doppler/snapshot.json
 
-# 3. Once replicas have synced, sign every later snapshot with the new key
-go run ./cmd/snapshot sign -key /etc/doppler/master-new/master.key -config config.yml -version N+2 -out snapshot.json
+# 3. Later snapshots are signed with the new key
+go run ./cmd/snapshot publish -key /etc/doppler/master-new/master.key \
+  -config shared.yml -out /etc/doppler/snapshot.json -force
 ```
 
-Replicas that sync in step 2 switch keys on their own and keep the chain in their state file, so a restart still follows it. A replica that was offline through step 2 cannot verify later snapshots. While it keeps running it serves its last accepted copy; after a restart it has no valid state and denies all. To bring it back, set its `sync.public_key` to the new key and delete its state file. Destroy the old private key only after every replica has synced past step 2.
+Replicas that accept step 2 switch to the new key from the next snapshot on, and their state file keeps the chain, so a restart still follows it. A replica that was offline through step 2 cannot verify later snapshots. While it keeps running it serves its last accepted copy; after a restart without valid state it denies all. To bring it back, set its `sync.public_key` to the new key and delete its state file. Destroy the old private key only after every replica has synced past step 2.
+
+### Verified
+
+The following were checked with systemd containers (a master, a replica, a second replica that copies from the first, and the published `v0.1.2` installer run in a clean container, without the source tree or Go):
+
+- publishing a change and receiving it by stream, in about 2 seconds through a chain of two replicas;
+- catching up after a master outage (the replica resumes within `poll_seconds`);
+- token revocation: the replica keeps its last version and reports errors; restoring the token resumes sync;
+- key rotation, including a restart while the master is down, which follows the chain;
+- restart of a replica with the master and the upstream replica down: it restores its last version from disk and enforces the policy;
+- proxy logins through a replica's TLS listener: correct password, wrong password, no credentials, blocked destination, and credentials over the plain port (refused);
+- a configuration that fails validation is refused and the published file is unchanged;
+- a master stop with a replica streaming takes milliseconds, and the stream ends cleanly.
+
+Unit tests cover the snapshot format, the tracker, the replica state and restart rules, the stream, the publish command and the replica installer script.
+
+### Known limits and not done yet
+
+- **No master failover.** Only the master publishes. If it is lost, no other instance can publish until it is restored from its key and snapshot file.
+- **Replicas offline during a key rotation** must be re-pinned by hand (see above).
+- **The installer does not configure a replica that serves copies.** Adding `sync.replicas` is manual, and so is any certificate whose name the other replicas use.
+- **Certificates.** `scripts/gen-certs.sh` creates a certificate for `localhost` and `127.0.0.1` only. A replica that reaches its master by another name needs a certificate with that name, issued by the same CA. Installations made before the `ca.crt` change have no CA certificate; run `gen-certs.sh` again to get one.
+- **Metrics are off by default.** Set `metrics_addr` to see the `doppler_config_*` metrics.
+- **Installer token.** `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history.
+- **Host names.** `set-replica.sh` accepts host names and IPv4 addresses in the source URL, not IPv6 literals.
+- **Not tested:** the login lockout after repeated failures (`max_failures`) in a replica, real browsers, and load.
 
 ## Future Improvements
 
