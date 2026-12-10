@@ -21,6 +21,7 @@ import (
 
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/internal/snapshot"
+	"github.com/onnasoft/doppler/internal/utils"
 )
 
 const (
@@ -72,6 +73,7 @@ func New(c config.Sync, client *http.Client, logf func(string, ...any)) (*Syncer
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	utils.EnableConfigSyncMetrics()
 	return &Syncer{
 		sources:   c.Sources,
 		token:     c.Token,
@@ -96,6 +98,7 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 	for _, src := range s.sources {
 		snap, err := snapshot.Fetch(ctx, s.client, src, s.tracker.Key(), s.token)
 		if err != nil {
+			utils.CountConfigSyncError(syncReason(err, "fetch"))
 			problems = append(problems, err.Error())
 			continue
 		}
@@ -103,6 +106,7 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 		err = s.acceptFrom(src, snap)
 		switch {
 		case err == nil:
+			utils.MarkConfigSynced(time.Now())
 			return true, nil
 		case errors.Is(err, snapshot.ErrNotNewer):
 			upToDate = true
@@ -112,6 +116,7 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 	}
 
 	if upToDate {
+		utils.MarkConfigSynced(time.Now())
 		return false, nil
 	}
 	return false, fmt.Errorf("no source gave a usable snapshot: %s", strings.Join(problems, "; "))
@@ -133,9 +138,13 @@ func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
 		return s.activate(next, rotations, prev, hadPrev)
 	})
 	if err != nil {
+		if !errors.Is(err, snapshot.ErrNotNewer) {
+			utils.CountConfigSyncError(syncReason(err, "invalid_config"))
+		}
 		return err
 	}
 	s.rotations = rotations
+	utils.SetConfigVersion(snap.Version)
 	s.logf("sync: applied version %d from %s", snap.Version, src)
 	return nil
 }
@@ -149,7 +158,7 @@ func (s *Syncer) activate(next snapshot.Snapshot, rotations []snapshot.Snapshot,
 	}
 	if err := saveState(s.statePath, next, rotations); err != nil {
 		s.restore(prev, hadPrev)
-		return fmt.Errorf("saving snapshot: %w", err)
+		return &stageError{stage: "save", err: fmt.Errorf("saving snapshot: %w", err)}
 	}
 	return nil
 }
@@ -182,6 +191,14 @@ func (s *Syncer) restore(prev snapshot.Snapshot, hadPrev bool) {
 // start. If the file is missing, the replica keeps denying everything until its
 // first sync. If the file is invalid, it is not used and the error is returned.
 func (s *Syncer) Restore() error {
+	err := s.restoreSaved()
+	if err != nil {
+		utils.CountConfigSyncError("restore")
+	}
+	return err
+}
+
+func (s *Syncer) restoreSaved() error {
 	rotations, snap, ok, err := loadState(s.statePath)
 	if err != nil || !ok {
 		return err
@@ -203,6 +220,7 @@ func (s *Syncer) Restore() error {
 	}
 	s.tracker = t
 	s.rotations = rotations
+	utils.SetConfigVersion(snap.Version)
 	s.logf("sync: restored version %d from %s", snap.Version, s.statePath)
 	if len(rotations) > 0 {
 		s.logf("sync: followed %d master key rotation(s) recorded in %s", len(rotations), s.statePath)
@@ -230,6 +248,9 @@ func (s *Syncer) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if err != nil && !errors.Is(err, errNoStream) {
+			utils.CountConfigSyncError("stream")
+		}
 
 		var wait time.Duration
 		switch {
@@ -251,6 +272,31 @@ func (s *Syncer) Run(ctx context.Context) {
 			return
 		case <-time.After(wait):
 		}
+	}
+}
+
+// stageError marks a failure at a known step of accepting a snapshot, so the
+// sync error metric can say which step failed.
+type stageError struct {
+	stage string
+	err   error
+}
+
+func (e *stageError) Error() string { return e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+// syncReason names the metric reason for err. A signature failure is always
+// "signature". Otherwise a stage error gives its stage, and anything else gets
+// fallback.
+func syncReason(err error, fallback string) string {
+	var se *stageError
+	switch {
+	case errors.Is(err, snapshot.ErrInvalidSignature):
+		return "signature"
+	case errors.As(err, &se):
+		return se.stage
+	default:
+		return fallback
 	}
 }
 

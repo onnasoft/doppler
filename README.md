@@ -192,6 +192,14 @@ metrics_allow:                       # optional: only these IPs or CIDR ranges m
 | `doppler_connection_errors_total` | `reason` | Errors connecting upstream or internally. |
 | `doppler_bytes_total` | `direction` | Bytes transferred, `up` (client to destination) or `down`. |
 
+Replicas (instances with `sync.sources`) also report their configuration sync:
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `doppler_config_version` | | Version of the shared configuration the replica is running (gauge). `0` before any snapshot is accepted. |
+| `doppler_config_age_seconds` | | Seconds since the last successful check of the sources, when a snapshot was applied or the replica was already up to date. Absent until the first successful check after start. Grows while the sources are unreachable. |
+| `doppler_config_sync_errors_total` | `reason` | Failed sync attempts: `fetch` (source unreachable or bad answer), `signature` (snapshot not signed by the pinned key), `invalid_config` (snapshot refused: invalid configuration or `key_next`), `save` (state file not written), `restore` (saved state not used at startup), `stream` (stream failed or ended). |
+
 Metrics are kept in memory and reset when the service restarts. They are updated even when `access_log` is off.
 
 ## Resource limits
@@ -498,7 +506,7 @@ A master instance holds the shared configuration. Replica instances download it,
 - [x] Cold start without a snapshot: deny all until synchronized.
 - [x] Key rotation through the signed channel (`key_next`). The rotation snapshot is signed with the current key and names the next one; replicas switch from the following snapshot on. Procedure below.
 - [x] Per-replica tokens for the stream: the same tokens and TLS-only rule as `GET /config`. Read-only: replicas can only read.
-- [ ] Metrics: config version, age of the last sync, sync errors by reason.
+- [x] Metrics: config version, age of the last sync, sync errors by reason (see [Metrics](#metrics)).
 
 ### Rotating the master key
 

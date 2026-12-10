@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // ActiveConnections is the number of proxied connections in progress.
@@ -61,9 +62,66 @@ func ObserveAccess(ev *AccessEvent) {
 	}
 }
 
+// Configuration sync state, reported by a replica. The metrics appear only once
+// EnableConfigSyncMetrics has been called, so a standalone or master instance
+// does not report them.
+var (
+	syncMu      sync.Mutex
+	syncEnabled bool
+	syncVersion uint64
+	lastSyncAt  time.Time
+)
+
+// EnableConfigSyncMetrics turns on the doppler_config_* metrics.
+func EnableConfigSyncMetrics() {
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	syncEnabled = true
+}
+
+// SetConfigVersion records the snapshot version the replica is running.
+func SetConfigVersion(version uint64) {
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	syncVersion = version
+}
+
+// MarkConfigSynced records a successful check of the sources: a newer snapshot
+// was applied, or the replica was already up to date. The age metric counts
+// from this time.
+func MarkConfigSynced(at time.Time) {
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	lastSyncAt = at
+}
+
+// CountConfigSyncError counts a failed sync attempt by reason: fetch (a source
+// could not be reached or answered badly), signature (a snapshot did not verify),
+// invalid_config (a valid snapshot whose configuration or key_next is refused),
+// save (the state file could not be written), restore (the saved state was not
+// used at startup), or stream (the stream failed or ended).
+func CountConfigSyncError(reason string) {
+	incCounter("doppler_config_sync_errors_total", fmt.Sprintf(`reason="%s"`, reason), 1)
+}
+
+// writeConfigSync writes the replica's sync gauges. The age is computed when the
+// metrics are read; it is omitted until the first successful sync.
+func writeConfigSync(w io.Writer) {
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	if !syncEnabled {
+		return
+	}
+	fmt.Fprintf(w, "# TYPE doppler_config_version gauge\ndoppler_config_version %d\n", syncVersion)
+	if !lastSyncAt.IsZero() {
+		fmt.Fprintf(w, "# TYPE doppler_config_age_seconds gauge\ndoppler_config_age_seconds %.3f\n", time.Since(lastSyncAt).Seconds())
+	}
+}
+
 // WriteMetrics writes all metrics in the Prometheus text format.
 func WriteMetrics(w io.Writer) {
 	fmt.Fprintf(w, "# TYPE doppler_connections_active gauge\ndoppler_connections_active %d\n", ActiveConnections.Load())
+	writeConfigSync(w)
 
 	metricsMu.Lock()
 	defer metricsMu.Unlock()

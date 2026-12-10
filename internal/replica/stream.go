@@ -14,6 +14,7 @@ import (
 
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/internal/snapshot"
+	"github.com/onnasoft/doppler/internal/utils"
 )
 
 // errNoStream means the source does not offer a stream (it answered 404). The
@@ -238,6 +239,7 @@ func (s *Syncer) consume(ctx context.Context, src string, body io.Reader) (bool,
 func (s *Syncer) deliver(src string, data []byte) bool {
 	snap, err := snapshot.Decode(data)
 	if err != nil {
+		utils.CountConfigSyncError("stream")
 		s.logf("sync: bad event from %s: %v", src, err)
 		return false
 	}
