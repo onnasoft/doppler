@@ -586,6 +586,27 @@ Keep the snapshot file: versions come from it. If it is deleted, the next publis
 
 Enabling `auth` in the shared configuration is accepted by `publish` even on a master without TLS, because the rule depends on each replica. A replica without `tls_addr` refuses the snapshot when it applies it and keeps its previous configuration.
 
+### Failover
+
+Only the master signs and publishes. If it is lost, another host can take over by hand, but only if it already has the signing key and a current copy of the snapshot file. Nothing switches over on its own.
+
+Prepare the standby before a failure:
+
+1. Build the publish tool on it. The release archive does not include it: `go build -o /usr/local/bin/snapshot ./cmd/snapshot`.
+2. Copy `master.key` and `master.pub`, the snapshot file, the TLS certificate and key, and the master's `config.yml`. Keep the private key at mode `0600`. Keeping it on a second host means both hosts must be protected as the master is.
+3. Copy the snapshot file again after every publish. The standby continues the version numbers from its own copy, and replicas refuse any version they already hold, so a stale copy makes the next publish useless.
+
+Take over:
+
+1. Make sure the lost master cannot publish. If it is still running, stop it or take it off the network.
+2. On the standby, stop `doppler`, install the master configuration, and start it.
+3. Give the standby the master's name (DNS, or a network alias) and a certificate that the replicas trust under that name. Replicas keep their `sync.sources` unchanged.
+4. Publish the next version from the standby with the same `publish` command as above, and check that the replicas log `applied version N`.
+
+When the original master comes back, do not run it with its old snapshot file. Its version is behind, so replicas would ignore it, but a publish from it would start a different configuration with a number the replicas may already hold. Reinstall it as a replica of the standby, or replace its snapshot file with the standby's copy before it publishes again.
+
+Tested in systemd containers: the master was stopped and taken off the network, the standby was promoted under the master's name, and version 12 was published from it. Both replicas applied it within 4 seconds, and the policy change was enforced through a replica's TLS listener with a login.
+
 ### Rotating the master key
 
 ```sh
@@ -624,11 +645,11 @@ Done, and checked in systemd containers unless noted:
 - [x] Master stop with a replica streaming takes milliseconds; open streams are closed at shutdown
 - [x] Replica installer from the published release (`v0.1.2`), run in a clean container without the source tree or Go
 - [x] Invalid configuration refused by `publish`; published file unchanged
+- [x] Manual master failover to a standby holding the key and snapshot copy (tested; see [Failover](#failover))
 - [x] Unit tests for snapshot format, tracker, state and restart rules, stream, publish, and `set-replica.sh`
 
 Not done:
 
-- [ ] Master failover: only the master publishes; if it is lost, nothing can publish until it is restored from its key and snapshot file
 - [ ] Replicas offline during a key rotation must be re-pinned by hand
 - [ ] Installer does not add `sync.replicas`, so a replica that serves copies must be set up by hand
 - [ ] Installer does not issue a certificate for the names replicas use; `gen-certs.sh` only covers `localhost` and `127.0.0.1`
