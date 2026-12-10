@@ -1,6 +1,6 @@
 # Distribución de configuración
 
-Estado: **implementada**, sin publicar en una release. Pendientes al final.
+Estado: **implementada y probada** en contenedores con systemd (master y réplicas, con publicación, flujo, rotación, reinicio sin master y revocación). Sin publicar en una release. Pendientes al final.
 
 ## Objetivo
 
@@ -153,4 +153,3 @@ Una alerta sobre `doppler_config_age_seconds` permite detectar réplicas desactu
 
 - Certificados generados con la versión anterior de `gen-certs.sh`: no traen `ca.crt`. El instalador no los regenera; hay que volver a generarlos.
 - La parada ordenada del master espera a los manejadores del flujo abiertos, así que tarda unos segundos si hay réplicas conectadas.
-- Probar `StateDirectory=doppler` en un systemd real. Solo se verificó la sintaxis del unit.
