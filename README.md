@@ -687,7 +687,7 @@ Not done:
 - [x] The replica token can be read from a file (`DOPPLER_SYNC_TOKEN_FILE`), so it stays out of the command line and the shell history. Passing it as `DOPPLER_SYNC_TOKEN` still works, but then it is in the history
 - [x] `set-replica.sh` accepts IPv6 literals in the source URL, in brackets: `https://[2001:db8::1]:5444/config`
 - [x] `DOPPLER_TLS_NAMES` takes IPv6 addresses (without brackets), so a certificate for an IPv6 master gets that address in its subjectAltName. Tested: the certificate carries the address, and the installer recognizes it in any notation
-- [ ] Test scripts for the container runs are not in the repository
+- [x] Test scripts for the container runs are in the repository: `test/containers/run.sh` (with `test/containers/Dockerfile`). It runs a master, replica A and replica B from the checkout and checks sync, policy, restore from disk, and rotation. Run it with `test/containers/run.sh`; it removes its containers when it exits
 - [ ] Release-to-release test: the master in the tests was built from source, not from the release
 - [ ] Not tested: `max_failures` lockout on a replica, real browsers, load
 

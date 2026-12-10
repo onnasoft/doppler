@@ -15,11 +15,18 @@
 # Everything the script starts is removed when it exits.
 #
 # Usage: test/containers/run.sh
+#        DOPPLER_TEST_RELEASE=v0.1.3 test/containers/run.sh
+#
+# With DOPPLER_TEST_RELEASE set, the doppler binary on all three containers is
+# the published release of that tag (install.sh downloads it). The snapshot
+# tool, which the release does not ship, is built from that tag's source.
+# install.sh itself still comes from the checkout.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 image=doppler-e2e
+release=${DOPPLER_TEST_RELEASE:-}
 net=doppler-e2e-net
 M=doppler-e2e-master
 A=doppler-e2e-a
@@ -55,6 +62,9 @@ wait_for() {
 install_source() {
   c=$1
   shift
+  if [ -n "$release" ]; then
+    set -- "DOPPLER_VERSION=$release" "$@"
+  fi
   docker exec "$c" env "$@" sh -c 'cd /tmp/src && sh install.sh > /tmp/install.log 2>&1' ||
     { docker exec "$c" tail -20 /tmp/install.log; return 1; }
 }
@@ -86,6 +96,14 @@ for n in $M $A $B; do
   docker cp "$tmp/src.tar" "$n:/tmp/src.tar"
   docker exec "$n" sh -c 'mkdir -p /tmp/src && tar -xf /tmp/src.tar -C /tmp/src'
 done
+# Source for the snapshot tool: the checkout, or the release tag's tree.
+snapdir=/tmp/src
+if [ -n "$release" ]; then
+  git -C "$repo" archive --format=tar "$release" > "$tmp/snap.tar"
+  docker cp "$tmp/snap.tar" "$M:/tmp/snap.tar"
+  docker exec "$M" sh -c 'mkdir -p /tmp/snap && tar -xf /tmp/snap.tar -C /tmp/snap'
+  snapdir=/tmp/snap
+fi
 
 # Tokens and the served-replica hash for B, made here and handed over as files.
 token_a=$(token)
@@ -97,9 +115,9 @@ docker cp "$tmp/token-b" "$B:/tmp/token-b"
 hash_a=$(hash "$token_a")
 hash_b=$(hash "$token_b")
 
-echo "Installing the master..."
+echo "Installing the master${release:+ from release $release}..."
 install_source $M DOPPLER_TLS_NAMES=$M || exit 1
-docker exec $M sh -c 'cd /tmp/src && go build -o /usr/local/bin/snapshot ./cmd/snapshot'
+docker exec $M sh -c "cd $snapdir && go build -o /usr/local/bin/snapshot ./cmd/snapshot"
 docker exec $M snapshot keygen -dir /etc/doppler/master >/dev/null
 pub=$(docker exec $M cat /etc/doppler/master/master.pub)
 cat > "$tmp/shared.yml" <<'EOF2'
