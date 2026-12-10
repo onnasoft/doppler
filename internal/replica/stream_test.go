@@ -3,6 +3,7 @@ package replica
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -154,5 +155,49 @@ func waitVersion(t *testing.T, s *Syncer, want uint64) {
 			t.Fatalf("version %d, want %d", s.Version(), want)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// resetStreams gives the test a fresh stop channel, undoing CloseStreams.
+func resetStreams() {
+	streamStop.Lock()
+	defer streamStop.Unlock()
+	streamStop.ch = make(chan struct{})
+}
+
+func TestCloseStreamsEndsServedStream(t *testing.T) {
+	resetStreams()
+	t.Cleanup(resetStreams)
+	m := newMaster(t)
+	src := newSource(t, m.snapshot(t, 1, policyBlock))
+	s := replicaWithDownstream(t, m, filepath.Join(t.TempDir(), "state.json"), src.url())
+	s.client = src.srv.Client()
+	if _, err := s.Once(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	Share(s)
+	t.Cleanup(func() { active.Store(nil) })
+
+	req := httptest.NewRequest(http.MethodGet, "/config/stream", nil)
+	req.TLS = &tls.ConnectionState{}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		ServeStream(rec, req)
+		close(done)
+	}()
+
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("stream ended before CloseStreams")
+	default:
+	}
+	CloseStreams()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream still open after CloseStreams")
 	}
 }

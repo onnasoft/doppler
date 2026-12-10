@@ -10,12 +10,40 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/internal/snapshot"
 	"github.com/onnasoft/doppler/internal/utils"
 )
+
+// streamStop is closed by CloseStreams to end every open stream. It is replaced
+// only in tests.
+var streamStop = struct {
+	sync.Mutex
+	ch chan struct{}
+}{ch: make(chan struct{})}
+
+// CloseStreams ends every stream served by this instance. The server calls it at
+// shutdown: a stream never ends by itself, so the HTTP server would otherwise
+// wait for it until its shutdown grace period runs out. A replica that loses its
+// stream reconnects when the instance is back.
+func CloseStreams() {
+	streamStop.Lock()
+	defer streamStop.Unlock()
+	select {
+	case <-streamStop.ch:
+	default:
+		close(streamStop.ch)
+	}
+}
+
+func currentStreamStop() <-chan struct{} {
+	streamStop.Lock()
+	defer streamStop.Unlock()
+	return streamStop.ch
+}
 
 // errNoStream means the source does not offer a stream (it answered 404). The
 // replica then polls it instead.
@@ -77,6 +105,7 @@ func ServeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	stop := currentStreamStop()
 	tick := time.NewTicker(streamTick)
 	defer tick.Stop()
 	alive := time.NewTicker(keepAlive)
@@ -84,6 +113,8 @@ func ServeStream(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-stop:
 			return
 		case <-alive.C:
 			if _, err := io.WriteString(w, ": keep-alive\n\n"); err != nil {

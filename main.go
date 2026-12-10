@@ -126,6 +126,8 @@ func main() {
 
 	// Tunnels are hijacked, so the HTTP shutdown does not wait for them; close them first.
 	handler.CloseTunnels()
+	// Replica streams never end on their own; end them so the server can stop.
+	replica.CloseStreams()
 	ctx, done := context.WithTimeout(context.Background(), shutdownGrace)
 	defer done()
 	if metricsSvr != nil {
