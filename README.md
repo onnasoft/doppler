@@ -349,6 +349,8 @@ curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.
 
 `DOPPLER_TLS_NAMES` adds names to this instance's certificate, comma separated: the host names and IPv4 addresses that other replicas use to reach it. Replicas that copy from this instance need its name in the certificate. If the certificate does not cover the names, the installer generates a new certificate and CA. Replicas that trust the old `ca.crt` then need the new one, so run the installer on them with the new `DOPPLER_MASTER_CA`.
 
+An installation made before `ca.crt` existed gets a new certificate and CA the next time the installer runs, if its `tls.crt` was made by `gen-certs.sh`. Clients that trusted the old certificate (browsers that imported it, `curl --proxy-cacert`) must import the new one, and replicas that copy from it must be given the new `ca.crt`. A certificate that was not made by `gen-certs.sh` is kept, and the installer prints a warning.
+
 `DOPPLER_MASTER_CA` is the master's `ca.crt` (from `gen-certs.sh`) and is needed only when the master's certificate is not from a public CA. The installer writes the `sync` block of `/etc/doppler/config.yml` and copies the CA to `/etc/doppler/master-ca.crt`. Running the installer again without the `DOPPLER_MASTER_*` variables keeps that block. To change the master, run it again with the new values; the block is replaced.
 
 ### Remove
@@ -672,7 +674,7 @@ Not done:
 - [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations. Install new replicas with the current key (see [Install as a replica](#install-as-a-replica))
 - [x] Replicas that serve copies can be added with the installer or `set-replica.sh` (`DOPPLER_SERVE_NAME`, `DOPPLER_SERVE_TOKEN_SHA256`); reinstalling keeps them. Tested: a served replica added and then the replica reinstalled, and the downstream replica still received version 16 through it
 - [x] The installer issues a certificate for the names replicas use: `DOPPLER_TLS_NAMES` adds them to the certificate, and the certificate is generated again when it does not cover them (see [Install as a replica](#install-as-a-replica))
-- [x] Installations made before the `ca.crt` change: the installer generates a new certificate and CA when it finds a `tls.crt` made by `gen-certs.sh` and no `ca.crt`. It does not touch a certificate it did not make, and prints a warning instead. Clients that trusted the old certificate, and replicas that need the new CA, must be updated
+- [x] Installations made before the `ca.crt` change: the installer generates a new certificate and CA when it finds a `tls.crt` made by `gen-certs.sh` and no `ca.crt`. It does not touch a certificate it did not make, and prints a warning instead. Clients that trusted the old certificate, and replicas that need the new CA, must be updated. Tested in a clean container: the old install was regenerated and the PAC kept working over TLS, a foreign certificate was kept with a warning, and a current install was left unchanged
 - [ ] Metrics are off by default (`metrics_addr` must be set)
 - [ ] `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history
 - [ ] `set-replica.sh` does not accept IPv6 literals in the source URL
