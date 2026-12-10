@@ -294,13 +294,25 @@ Builds the binary into `dist/`, creates a self-signed certificate in `certs/` if
 
 ### Install as a service
 
+Install the latest release (Linux, amd64 or arm64):
+
 ```bash
-sudo ./install.sh
+curl -fsSL https://github.com/juliotorresmoreno/doppler/releases/latest/download/install.sh | sudo sh
 ```
 
-Builds the binary and installs it to `/usr/bin/doppler`. It creates `/etc/doppler/` with the configuration, a self-signed certificate in `/etc/doppler/certs/` (if missing), and `proxy.pac`. It creates the `doppler` system user, installs `doppler.service`, and starts it.
+To install a specific release, download its `install.sh` from that release and set `DOPPLER_VERSION`:
 
-Existing values in `/etc/doppler/config.yml` are kept, but note that the installer copies the repository's `config.yml` over it on each run.
+```bash
+curl -fsSL https://github.com/juliotorresmoreno/doppler/releases/download/v1.0.0/install.sh | sudo DOPPLER_VERSION=v1.0.0 sh
+```
+
+The installer downloads the release archive for your architecture, checks it against `SHA256SUMS`, and installs it to `/usr/bin/doppler`. It creates `/etc/doppler/` with the configuration, a self-signed certificate in `/etc/doppler/certs/` (if missing), and `proxy.pac`. It creates the `doppler` system user, enables `doppler.service` at boot, and starts it.
+
+From a checkout of this repository, `sudo ./install.sh` builds the binary from the source instead. It uses the repository's `config.yml` for a first install if one exists, and `config.yml.example` otherwise.
+
+Releases are published by `.github/workflows/release.yml` for every `v*` tag. The release marked **Latest** is the default.
+
+Existing `/etc/doppler/config.yml` is never overwritten. The installer only enables the TLS listener in it when `tls_addr` is empty.
 
 ### Remove
 
