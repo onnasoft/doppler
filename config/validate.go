@@ -3,10 +3,12 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/onnasoft/doppler/internal/snapshot"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -94,6 +96,18 @@ func Validate(c Config) []string {
 	for field, v := range nonNeg {
 		if v < 0 {
 			add("%s: must not be negative (got %d)", field, v)
+		}
+	}
+
+	if len(c.Sync.Sources) > 0 {
+		if _, err := snapshot.ParsePublicKey(c.Sync.PublicKey); err != nil {
+			add("sync.public_key: %v", err)
+		}
+		for _, src := range c.Sync.Sources {
+			u, err := url.Parse(src)
+			if err != nil || u.Scheme != "https" || u.Host == "" {
+				add("sync.sources: %q must be an https URL", src)
+			}
 		}
 	}
 

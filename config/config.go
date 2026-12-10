@@ -43,8 +43,17 @@ type ACL struct {
 	BlockSpecialRanges bool `yaml:"block_special_ranges"`
 }
 
+// Sync makes this instance a replica of a shared configuration. Sources are
+// URLs that serve a signed snapshot (GET /config); every snapshot is verified
+// with PublicKey before it is used. Empty Sources means no replication.
+type Sync struct {
+	Sources   []string `yaml:"sources"`
+	PublicKey string   `yaml:"public_key"` // base64 Ed25519 public key of the master
+}
+
 type Config struct {
 	Auth         Auth   `yaml:"auth"`
+	Sync         Sync   `yaml:"sync"`
 	ACL          ACL    `yaml:"ACL"`
 	Limit        int64  `yaml:"limit"`
 	Addr         string `yaml:"addr"`

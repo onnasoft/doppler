@@ -110,3 +110,38 @@ func TestReloadRejectsInvalidFileAndKeepsCurrent(t *testing.T) {
 		t.Errorf("rejected reload changed the running policy to %q", c.ACL.Default)
 	}
 }
+
+func TestValidateSync(t *testing.T) {
+	validKey := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" // 32 zero bytes, base64
+	cases := []struct {
+		name    string
+		sources []string
+		key     string
+		wantErr string
+	}{
+		{"no sync configured", nil, "", ""},
+		{"https source with pinned key", []string{"https://master.example:5443/config"}, validKey, ""},
+		{"source without key", []string{"https://master.example:5443/config"}, "", "sync.public_key"},
+		{"key is not base64", []string{"https://master.example:5443/config"}, "not base64 !!", "sync.public_key"},
+		{"key has wrong size", []string{"https://master.example:5443/config"}, "AAAA", "sync.public_key"},
+		{"plain http source", []string{"http://master.example/config"}, validKey, "sync.sources"},
+		{"source without host", []string{"https:///config"}, validKey, "sync.sources"},
+		{"unparseable source", []string{"https://[::1"}, validKey, "sync.sources"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := defaults()
+			c.Sync = Sync{Sources: tc.sources, PublicKey: tc.key}
+			errs := Validate(c)
+			if tc.wantErr == "" {
+				if len(errs) != 0 {
+					t.Fatalf("valid sync rejected: %v", errs)
+				}
+				return
+			}
+			if !hasError(errs, tc.wantErr) {
+				t.Fatalf("expected an error about %q, got %v", tc.wantErr, errs)
+			}
+		})
+	}
+}

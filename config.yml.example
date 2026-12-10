@@ -38,3 +38,10 @@ ACL:
   permit:
   block:
     - example.com
+# Replication (planned). A replica downloads signed snapshots from these URLs
+# and verifies them with the master's public key. Leave sources empty to run
+# standalone.
+# sync:
+#   sources:
+#     - "https://master.example.com:5443/config"
+#   public_key: "<base64 public key from: snapshot keygen>"
