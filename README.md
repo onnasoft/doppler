@@ -483,6 +483,22 @@ Doppler is a command-line proxy configured through YAML. It runs as a systemd se
 
 It has no graphical interface and no administrative API. Its management is done through the configuration file, `SIGHUP` reloads, and the access log and metrics endpoints.
 
+## Configuration distribution (planned)
+
+A master instance holds the shared configuration. Replica instances download it, receive changes in real time, and keep serving with their last accepted copy if the master or every source is unavailable. Design: [docs/config-distribution.md](docs/config-distribution.md).
+
+- [ ] Signed configuration snapshots (Ed25519), verified against the master's public key pinned in each replica.
+- [ ] Monotonic version numbers: a replica never accepts an older version.
+- [ ] Shared and local settings separated; listener addresses, certificates and `public_host` stay local.
+- [ ] Persistent connection (Server-Sent Events over HTTPS) for real-time changes, with reconnection and backoff.
+- [ ] Polling fallback when the stream is unavailable.
+- [ ] Replicas serve their last accepted snapshot, so other replicas can copy it.
+- [ ] Last accepted snapshot saved to disk; restarts work without the master.
+- [ ] Cold start without a snapshot: deny all until synchronized.
+- [ ] Key rotation through the signed channel (`key_next`).
+- [ ] Per-replica tokens for the stream; read-only access to the shared configuration.
+- [ ] Metrics: config version, age of the last sync, sync errors by reason.
+
 ## Future Improvements
 
 - Administrative API for policy and user management.
