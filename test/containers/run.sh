@@ -1,0 +1,181 @@
+#!/bin/sh
+# End-to-end test in systemd containers. Needs docker and python3.
+#
+# Topology: master -> replica A -> replica B. Each instance is installed from
+# this checkout with install.sh in source mode, so the code under test is the
+# code in the working tree. A serves copies to B, and the tokens come from files.
+#
+# Checks:
+#   1. version 1 reaches A, and B through A
+#   2. B enforces the policy through its TLS listener, with a login
+#   3. with the master and A stopped, B restarts and restores version 1 from disk
+#   4. B, offline during a key rotation, follows it when it comes back
+#   5. a version published after the rotation reaches A and B
+#
+# Everything the script starts is removed when it exits.
+#
+# Usage: test/containers/run.sh
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+image=doppler-e2e
+net=doppler-e2e-net
+M=doppler-e2e-master
+A=doppler-e2e-a
+B=doppler-e2e-b
+tmp=$(mktemp -d)
+fails=0
+
+cleanup() {
+  for n in $M $A $B; do docker rm -f "$n" >/dev/null 2>&1 || true; done
+  docker network rm "$net" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1"; fails=$((fails + 1)); }
+
+# wait_for CONTAINER TEXT SECONDS: succeeds when the service log has TEXT.
+wait_for() {
+  i=0
+  while [ "$i" -lt "$3" ]; do
+    if docker exec "$1" sh -c "journalctl -u doppler --no-pager | grep -q '$2'" 2>/dev/null; then
+      return 0
+    fi
+    sleep 2
+    i=$((i + 2))
+  done
+  return 1
+}
+
+# install_source CONTAINER [VAR=VALUE...]: runs install.sh from the checkout.
+install_source() {
+  c=$1
+  shift
+  docker exec "$c" env "$@" sh -c 'cd /tmp/src && sh install.sh > /tmp/install.log 2>&1' ||
+    { docker exec "$c" tail -20 /tmp/install.log; return 1; }
+}
+
+# edit_config CONTAINER PYTHON_EXPR: rewrites /etc/doppler/config.yml. The
+# expression gets the file text as s and must return the new text.
+edit_config() {
+  docker cp "$1:/etc/doppler/config.yml" "$tmp/cfg.$1"
+  python3 -c "import sys; p=sys.argv[1]; s=open(p).read(); open(p,'w').write($2)" "$tmp/cfg.$1"
+  docker cp "$tmp/cfg.$1" "$1:/etc/doppler/config.yml"
+  docker exec "$1" sh -c 'chown doppler:nogroup /etc/doppler/config.yml && chmod 640 /etc/doppler/config.yml'
+}
+
+token() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '='; }
+hash() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+
+echo "Building the test image..."
+docker build -q -t "$image" "$here" >/dev/null
+
+docker network create "$net" >/dev/null
+for n in $M $A $B; do
+  docker run -d --name "$n" --hostname "$n" --network "$net" --privileged --cgroupns=host \
+    -v /sys/fs/cgroup:/sys/fs/cgroup:rw "$image" >/dev/null
+done
+sleep 6
+
+tar --exclude=.git --exclude=dist --exclude=certs --exclude=config.yml -C "$repo" -cf "$tmp/src.tar" .
+for n in $M $A $B; do
+  docker cp "$tmp/src.tar" "$n:/tmp/src.tar"
+  docker exec "$n" sh -c 'mkdir -p /tmp/src && tar -xf /tmp/src.tar -C /tmp/src'
+done
+
+# Tokens and the served-replica hash for B, made here and handed over as files.
+token_a=$(token)
+token_b=$(token)
+printf '%s\n' "$token_a" > "$tmp/token-a"
+printf '%s\n' "$token_b" > "$tmp/token-b"
+docker cp "$tmp/token-a" "$A:/tmp/token-a"
+docker cp "$tmp/token-b" "$B:/tmp/token-b"
+hash_a=$(hash "$token_a")
+hash_b=$(hash "$token_b")
+
+echo "Installing the master..."
+install_source $M DOPPLER_TLS_NAMES=$M || exit 1
+docker exec $M sh -c 'cd /tmp/src && go build -o /usr/local/bin/snapshot ./cmd/snapshot'
+docker exec $M snapshot keygen -dir /etc/doppler/master >/dev/null
+pub=$(docker exec $M cat /etc/doppler/master/master.pub)
+cat > "$tmp/shared.yml" <<'EOF2'
+ACL:
+  default: block
+  permit:
+    - "example.com"
+EOF2
+docker cp "$tmp/shared.yml" "$M:/tmp/shared.yml"
+cat > "$tmp/sync-master.yml" <<EOF2
+sync:
+  listen: ":5444"
+  snapshot_file: "/etc/doppler/snapshot.json"
+  replicas:
+    replica-a: "$hash_a"
+EOF2
+docker cp "$tmp/sync-master.yml" "$M:/tmp/sync-master.yml"
+docker exec $M sh -c 'cat /tmp/sync-master.yml >> /etc/doppler/config.yml'
+docker exec $M snapshot publish -key /etc/doppler/master/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+docker exec $M systemctl restart doppler
+docker exec $M sh -c 'cat /etc/doppler/certs/ca.crt' > "$tmp/master-ca.crt"
+docker cp "$tmp/master-ca.crt" "$A:/tmp/master-ca.crt"
+docker cp "$tmp/master-ca.crt" "$B:/tmp/master-ca.crt"
+
+echo "Installing replica A..."
+install_source $A DOPPLER_MASTER_URL=https://$M:5444/config DOPPLER_MASTER_PUBLIC_KEY="$pub" \
+  DOPPLER_SYNC_TOKEN_FILE=/tmp/token-a DOPPLER_MASTER_CA=/tmp/master-ca.crt DOPPLER_TLS_NAMES=$A || exit 1
+# A serves copies, so it needs a sync listener, and B's hash in its list.
+# Match the real key at the start of a line, not the commented example "# sync:".
+edit_config $A "s.replace('\nsync:\n', '\nsync:\n  listen: \":5444\"\n', 1)"
+install_source $A DOPPLER_SERVE_NAME=replica-b DOPPLER_SERVE_TOKEN_SHA256=$hash_b || exit 1
+docker exec $A systemctl restart doppler
+
+echo "Installing replica B..."
+docker exec $A sh -c 'cat /etc/doppler/certs/ca.crt' > "$tmp/a-ca.crt"
+docker cp "$tmp/a-ca.crt" "$B:/tmp/a-ca.crt"
+install_source $B DOPPLER_MASTER_URL=https://$A:5444/config DOPPLER_MASTER_PUBLIC_KEY="$pub" \
+  DOPPLER_SYNC_TOKEN_FILE=/tmp/token-b DOPPLER_MASTER_CA=/tmp/a-ca.crt || exit 1
+
+echo "Checks"
+if wait_for $A "applied version 1 from" 120; then pass "1a A applied version 1"; else fail "1a A applied version 1"; fi
+if wait_for $B "applied version 1 from" 120; then pass "1b B applied version 1 through A"; else fail "1b B applied version 1 through A"; fi
+
+if [ "$(docker exec $B sh -c 'curl -s -o /dev/null -w %{http_code} -x http://127.0.0.1:5000 --max-time 15 http://example.com/')" = 200 ]; then
+  pass "2a B allows example.com"; else fail "2a B allows example.com"; fi
+if [ "$(docker exec $B sh -c 'curl -s -o /dev/null -w %{http_code} -x http://127.0.0.1:5000 --max-time 15 http://other.test/')" = 403 ]; then
+  pass "2b B blocks other.test"; else fail "2b B blocks other.test"; fi
+
+docker exec $M systemctl stop doppler
+docker exec $A systemctl stop doppler
+docker exec $B systemctl restart doppler
+if wait_for $B "restored version 1 from" 30; then pass "3 B restored version 1 with the master and A down"; else fail "3 B restored version 1 with the master and A down"; fi
+docker exec $M systemctl start doppler
+docker exec $A systemctl start doppler
+
+# Rotation: B goes offline, the master rotates to a new key, and publishes under it.
+docker exec $B systemctl stop doppler
+docker exec $M snapshot keygen -dir /etc/doppler/master-k2 >/dev/null
+docker exec $M snapshot publish -key /etc/doppler/master/master.key -next /etc/doppler/master-k2/master.pub \
+  -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+printf '# after rotation\n' >> "$tmp/shared.yml"
+docker cp "$tmp/shared.yml" "$M:/tmp/shared.yml"
+docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+if wait_for $A "applied version 3 from" 120; then pass "4a A followed the rotation (version 3)"; else fail "4a A followed the rotation (version 3)"; fi
+docker exec $B systemctl start doppler
+if wait_for $B "applied version 3 from" 120; then pass "4b B followed the rotation while offline"; else fail "4b B followed the rotation while offline"; fi
+
+printf '# after rotation, version 4\n' >> "$tmp/shared.yml"
+docker cp "$tmp/shared.yml" "$M:/tmp/shared.yml"
+docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+if wait_for $A "applied version 4 from" 120 && wait_for $B "applied version 4 from" 120; then
+  pass "5 version 4 published under the new key reached A and B"
+else
+  fail "5 version 4 published under the new key reached A and B"
+fi
+
+echo
+if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi
+[ "$fails" -eq 0 ]
