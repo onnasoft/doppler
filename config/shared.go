@@ -81,6 +81,12 @@ func ApplyShared(doc []byte) ([]string, error) {
 // the first snapshot are adopted rather than kept. Guarded by activateMu.
 var sharedStarted bool
 
+// ApplyDenyAll makes active the deny-all shared configuration, keeping the local
+// settings. A replica uses it when it cannot restore or accept a snapshot.
+func ApplyDenyAll() ([]string, error) {
+	return ApplyShared([]byte(denyAllDocument))
+}
+
 // denyAll returns the configuration a replica uses before it accepts a snapshot.
 func denyAll(local Config) (Config, error) {
 	shared, err := ParseShared([]byte(denyAllDocument))

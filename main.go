@@ -35,6 +35,25 @@ func main() {
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
+	// A replica restores its saved snapshot before it listens, so it never serves
+	// an older policy than the one it last accepted. Without a saved snapshot it
+	// denies everything until the first sync (see config.GetConfig).
+	if len(conf.Sync.Sources) > 0 {
+		client, err := replica.HTTPClient(conf.Sync)
+		if err != nil {
+			log.Fatal("invalid sync configuration: ", err)
+		}
+		syncer, err := replica.New(conf.Sync, client, log.Printf)
+		if err != nil {
+			log.Fatal("invalid sync configuration: ", err)
+		}
+		if err := syncer.Restore(); err != nil {
+			log.Println("replica: saved snapshot not used, denying all until synced:", err)
+		}
+		log.Printf("replica: syncing from %d source(s) every %ds", len(conf.Sync.Sources), conf.Sync.PollSeconds)
+		go syncer.Run(stop)
+	}
+
 	svr, tlsSvr := server.Configure()
 	metricsSvr := server.ConfigureMetrics()
 
@@ -100,21 +119,6 @@ func main() {
 			log.Println("configuration reloaded")
 		}
 	}()
-
-	// A replica keeps its shared configuration in step with its sources. Until
-	// the first snapshot is accepted it denies everything (see config.GetConfig).
-	if len(conf.Sync.Sources) > 0 {
-		client, err := replica.HTTPClient(conf.Sync)
-		if err != nil {
-			log.Fatal("invalid sync configuration: ", err)
-		}
-		syncer, err := replica.New(conf.Sync, client, log.Printf)
-		if err != nil {
-			log.Fatal("invalid sync configuration: ", err)
-		}
-		log.Printf("replica: syncing from %d source(s) every %ds", len(conf.Sync.Sources), conf.Sync.PollSeconds)
-		go syncer.Run(stop)
-	}
 
 	<-stop.Done()
 	log.Println("shutting down: closing tunnels")

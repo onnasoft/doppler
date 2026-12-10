@@ -13,6 +13,8 @@ Restart=always
 LimitNOFILE=8192
 User=doppler
 Group=nogroup
+# /var/lib/doppler holds the last accepted configuration snapshot of a replica.
+StateDirectory=doppler
 
 UMask=007
 ReadOnlyDirectories=/

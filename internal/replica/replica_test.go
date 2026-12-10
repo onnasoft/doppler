@@ -76,7 +76,7 @@ func (s *source) set(body []byte) {
 func (s *source) url() string { return s.srv.URL + "/config" }
 
 // replicaConfig writes a replica's local configuration and points config at it.
-func replicaConfig(t *testing.T, m masterKeys, sources ...string) {
+func replicaConfig(t *testing.T, m masterKeys, statePath string, sources ...string) {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString("addr: \":5000\"\nsync:\n  sources:\n")
@@ -84,6 +84,7 @@ func replicaConfig(t *testing.T, m masterKeys, sources ...string) {
 		b.WriteString("    - \"" + s + "\"\n")
 	}
 	b.WriteString("  public_key: \"" + m.pubText + "\"\n  poll_seconds: 1\n")
+	b.WriteString("  state_file: \"" + statePath + "\"\n")
 	p := filepath.Join(t.TempDir(), "config.yml")
 	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
@@ -95,11 +96,18 @@ func replicaConfig(t *testing.T, m masterKeys, sources ...string) {
 
 func newSyncer(t *testing.T, m masterKeys, srcs ...*source) *Syncer {
 	t.Helper()
+	return newSyncerAt(t, m, filepath.Join(t.TempDir(), "state.json"), srcs...)
+}
+
+// newSyncerAt is newSyncer with the state file at statePath, so two syncers can
+// share one state file, as a restarted replica does.
+func newSyncerAt(t *testing.T, m masterKeys, statePath string, srcs ...*source) *Syncer {
+	t.Helper()
 	urls := make([]string, 0, len(srcs))
 	for _, s := range srcs {
 		urls = append(urls, s.url())
 	}
-	replicaConfig(t, m, urls...)
+	replicaConfig(t, m, statePath, urls...)
 	c, err := config.GetConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -273,3 +281,11 @@ func TestNewRejectsBadSettings(t *testing.T) {
 		t.Error("zero poll interval accepted")
 	}
 }
+
+// mustPriv returns the private key of a fake master for signing in tests.
+func mustPriv(t *testing.T, m masterKeys) ed25519.PrivateKey {
+	t.Helper()
+	return m.priv
+}
+
+func timeNow() time.Time { return time.Now() }

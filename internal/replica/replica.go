@@ -26,13 +26,14 @@ const minBackoff = time.Second
 
 // Syncer pulls snapshots from its sources and activates the newest valid one.
 type Syncer struct {
-	sources []string
-	token   string
-	pub     ed25519.PublicKey
-	tracker *snapshot.Tracker
-	client  *http.Client
-	poll    time.Duration
-	logf    func(format string, args ...any)
+	sources   []string
+	token     string
+	statePath string
+	pub       ed25519.PublicKey
+	tracker   *snapshot.Tracker
+	client    *http.Client
+	poll      time.Duration
+	logf      func(format string, args ...any)
 }
 
 // New returns a Syncer for the sync settings in c. The public key must be valid;
@@ -49,17 +50,21 @@ func New(c config.Sync, client *http.Client, logf func(string, ...any)) (*Syncer
 	if c.PollSeconds < 1 {
 		return nil, errors.New("sync.poll_seconds must be at least 1")
 	}
+	if c.StateFile == "" {
+		return nil, errors.New("sync.state_file is required")
+	}
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
 	return &Syncer{
-		sources: c.Sources,
-		token:   c.Token,
-		pub:     pub,
-		tracker: snapshot.NewTracker(pub),
-		client:  client,
-		poll:    time.Duration(c.PollSeconds) * time.Second,
-		logf:    logf,
+		sources:   c.Sources,
+		token:     c.Token,
+		statePath: c.StateFile,
+		pub:       pub,
+		tracker:   snapshot.NewTracker(pub),
+		client:    client,
+		poll:      time.Duration(c.PollSeconds) * time.Second,
+		logf:      logf,
 	}, nil
 }
 
@@ -80,12 +85,11 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 			continue
 		}
 
+		// Read the current snapshot before AcceptWith, which holds the tracker's
+		// lock while it runs the activation below.
+		prev, hadPrev := s.tracker.Current()
 		err = s.tracker.AcceptWith(snap, func(next snapshot.Snapshot) error {
-			warnings, err := config.ApplyShared([]byte(next.Config))
-			for _, w := range warnings {
-				s.logf("sync: %s", w)
-			}
-			return err
+			return s.activate(next, prev, hadPrev)
 		})
 		switch {
 		case err == nil:
@@ -102,6 +106,64 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("no source gave a usable snapshot: %s", strings.Join(problems, "; "))
+}
+
+// activate makes next the running configuration and saves it. If the save
+// fails, the previous configuration is restored, so the running state never
+// goes ahead of what is on disk.
+func (s *Syncer) activate(next, prev snapshot.Snapshot, hadPrev bool) error {
+	if err := s.apply(next); err != nil {
+		return err
+	}
+	if err := saveState(s.statePath, next); err != nil {
+		s.restore(prev, hadPrev)
+		return fmt.Errorf("saving snapshot: %w", err)
+	}
+	return nil
+}
+
+// apply activates a snapshot's configuration and logs its warnings.
+func (s *Syncer) apply(snap snapshot.Snapshot) error {
+	warnings, err := config.ApplyShared([]byte(snap.Config))
+	for _, w := range warnings {
+		s.logf("sync: %s", w)
+	}
+	return err
+}
+
+// restore puts back the previous snapshot, or the deny-all configuration when
+// there was none.
+func (s *Syncer) restore(prev snapshot.Snapshot, hadPrev bool) {
+	if hadPrev {
+		if err := s.apply(prev); err != nil {
+			s.logf("sync: restoring version %d failed: %v", prev.Version, err)
+		}
+		return
+	}
+	if _, err := config.ApplyDenyAll(); err != nil {
+		s.logf("sync: restoring deny-all failed: %v", err)
+	}
+}
+
+// Restore loads the snapshot saved in the state file, verifies it and makes it
+// the running configuration. It is meant to run once, before the listeners
+// start. If the file is missing, the replica keeps denying everything until its
+// first sync. If the file is invalid, it is not used and the error is returned.
+func (s *Syncer) Restore() error {
+	snap, ok, err := loadState(s.statePath, s.pub)
+	if err != nil || !ok {
+		return err
+	}
+	// The restored snapshot goes through the same checks as a download. The
+	// tracker then refuses anything older than it.
+	err = s.tracker.AcceptWith(snap, func(next snapshot.Snapshot) error {
+		return s.apply(next)
+	})
+	if err != nil {
+		return fmt.Errorf("restoring saved snapshot: %w", err)
+	}
+	s.logf("sync: restored version %d from %s", snap.Version, s.statePath)
+	return nil
 }
 
 // Run synchronizes until ctx is done. The first attempt is immediate. After a

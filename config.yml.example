@@ -46,6 +46,7 @@ ACL:
 #     - "https://master.example.com:5443/config"
 #   public_key: "<base64 public key from: snapshot keygen>"
 #   poll_seconds: 60   # how often to ask the sources for a newer snapshot
+#   state_file: "/var/lib/doppler/snapshot.json"   # last accepted snapshot, restored on restart
 #   token: "<replica token from: snapshot token -name NAME>"
 #   ca_file: "/etc/doppler/master-ca.crt"   # the master's ca.crt (from gen-certs.sh); trusted alone when set
 #

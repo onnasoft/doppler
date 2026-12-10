@@ -64,6 +64,9 @@ type Sync struct {
 	// Replicas maps each replica name to the SHA-256 (hex) of its token. Only
 	// these tokens may read GET /config. Remove an entry to revoke a replica.
 	Replicas map[string]string `yaml:"replicas"`
+	// StateFile is where a replica keeps the last snapshot it accepted, so a
+	// restart resumes from it and never accepts an older version.
+	StateFile string `yaml:"state_file"`
 }
 
 type Config struct {
@@ -140,7 +143,7 @@ func defaults() Config {
 		MaxConnections: 1024,
 		AccessLog:      true,
 		DialTimeout:    10,
-		Sync:           Sync{PollSeconds: 60},
+		Sync:           Sync{PollSeconds: 60, StateFile: "/var/lib/doppler/snapshot.json"},
 		MaxHeaderBytes: 16 << 10,
 		Auth: Auth{
 			Enabled:          false,
