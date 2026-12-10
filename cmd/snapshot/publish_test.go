@@ -177,4 +177,9 @@ func TestPublishRotationThenNewKey(t *testing.T) {
 	if err := f.published(t).Verify(pub); err != nil {
 		t.Fatalf("published snapshot does not verify with the new key: %v", err)
 	}
+	// The rotation is carried in the snapshot, so a replica that missed it can
+	// still follow it.
+	if chain := f.published(t).Rotations; len(chain) != 1 || chain[0].KeyNext != newPub {
+		t.Fatalf("rotation not carried in the snapshot: %+v", chain)
+	}
 }

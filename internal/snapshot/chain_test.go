@@ -83,3 +83,35 @@ func TestTrackerRefusesBrokenRotationChain(t *testing.T) {
 		})
 	}
 }
+
+// A replica installed after a rotation pins the new key. The history the master
+// sends still holds the rotation from the old key, which it cannot verify. That
+// link is skipped, and the snapshot is accepted from the pinned key.
+func TestTrackerSkipsRotationsBeforePinnedKey(t *testing.T) {
+	_, priv1 := newKeys(t)
+	pub2, priv2 := newKeys(t)
+	pub3, priv3 := newKeys(t)
+	_ = priv3
+
+	old, err := SignRotation(priv1, pub2, 2, time.Now(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rot, err := SignRotation(priv2, pub3, 4, time.Now(), "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s5, err := Sign(priv3, 5, time.Now(), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s5.Rotations = []Snapshot{old, rot}
+
+	tr := NewTracker(pub2)
+	if err := tr.Accept(s5); err != nil {
+		t.Fatalf("snapshot behind pre-pin history refused: %v", err)
+	}
+	if !tr.Key().Equal(pub3) {
+		t.Fatal("tracker did not follow the rotation from the pinned key")
+	}
+}

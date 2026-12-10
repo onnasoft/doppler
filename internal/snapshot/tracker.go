@@ -82,9 +82,10 @@ func (t *Tracker) AcceptWith(s Snapshot, apply func(Snapshot) error) error {
 }
 
 // signingKey returns the key that signed s. It starts from the pinned key and
-// follows s.Rotations in order, verifying each link. Links at or below the
-// accepted version were followed already and are not checked again. The caller
-// holds t.mu.
+// follows s.Rotations in order. A link moves the key only if the key in use
+// signed it. A link that key did not sign is skipped: it is a rotation from
+// before this replica pinned its key, and it cannot change the key. Links at or
+// below the accepted version were followed already. The caller holds t.mu.
 func (t *Tracker) signingKey(s Snapshot) (ed25519.PublicKey, error) {
 	pub := t.pub
 	var last uint64
@@ -97,7 +98,7 @@ func (t *Tracker) signingKey(s Snapshot) (ed25519.PublicKey, error) {
 			continue
 		}
 		if err := link.Verify(pub); err != nil {
-			return nil, fmt.Errorf("rotation to version %d: %w", link.Version, err)
+			continue
 		}
 		next, err := link.NextKey()
 		if err != nil || next == nil {
@@ -106,6 +107,22 @@ func (t *Tracker) signingKey(s Snapshot) (ed25519.PublicKey, error) {
 		pub = next
 	}
 	return pub, nil
+}
+
+// Check verifies s as AcceptWith would, following its rotation chain from the
+// current key, but stores nothing. It is for checking a download before it is
+// accepted.
+func (t *Tracker) Check(s Snapshot) error {
+	if s.Version == 0 {
+		return errors.New("snapshot version must be at least 1")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	pub, err := t.signingKey(s)
+	if err != nil {
+		return err
+	}
+	return s.Verify(pub)
 }
 
 // Key returns the public key that the next snapshot must be signed with.

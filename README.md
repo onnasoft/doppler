@@ -622,7 +622,9 @@ go run ./cmd/snapshot publish -key /etc/doppler/master-new/master.key \
   -config shared.yml -out /etc/doppler/snapshot.json -force
 ```
 
-Replicas that accept step 2 switch to the new key from the next snapshot on, and their state file keeps the chain, so a restart still follows it. A replica that was offline through step 2 cannot verify later snapshots. While it keeps running it serves its last accepted copy; after a restart without valid state it denies all. To bring it back, set its `sync.public_key` to the new key and delete its state file. Destroy the old private key only after every replica has synced past step 2.
+Every snapshot published after step 2 carries the rotation history in `rotations`. A replica that was offline through step 2 follows the rotation the next time it syncs, from the key it pinned, without changes to its configuration. Links that the pinned key did not sign (rotations from before the replica pinned its key) are skipped. The chain is also kept in each replica's state file, so a restart with the master down still follows it.
+
+The history starts with the first snapshot published by this version. Rotations made before that are not in the file, so a replica that has no state and still pins an older key cannot follow them. Install new replicas with the current key in `sync.public_key`. The old private key can be destroyed once step 2 has been published and the replicas have synced past it.
 
 ### Checklist
 
@@ -636,6 +638,7 @@ Done, and checked in systemd containers unless noted:
 - [x] Saved state survives restarts; a restarted replica follows the key-rotation chain, and restores from disk with the master and upstream down
 - [x] Cold start denies all until the first valid snapshot
 - [x] Key rotation through `key_next`, including a restart while the master is down
+- [x] A replica offline during a rotation catches up on its own, from its pinned key (tested: offline through two rotations and one more publish)
 - [x] Per-replica tokens, TLS only, read-only
 - [x] Metrics: `doppler_config_version`, `doppler_config_age_seconds`, `doppler_config_sync_errors_total{reason}`
 - [x] Publishing with validation, signing, and refusals; the published file keeps the owner so the service can read it
@@ -650,7 +653,7 @@ Done, and checked in systemd containers unless noted:
 
 Not done:
 
-- [ ] Replicas offline during a key rotation must be re-pinned by hand
+- [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations; install it with the current key
 - [ ] Installer does not add `sync.replicas`, so a replica that serves copies must be set up by hand
 - [ ] Installer does not issue a certificate for the names replicas use; `gen-certs.sh` only covers `localhost` and `127.0.0.1`
 - [ ] Installations made before the `ca.crt` change need `gen-certs.sh` run again

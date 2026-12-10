@@ -53,8 +53,9 @@ type Snapshot struct {
 	// that announced a key (key_next) and was signed by the key before it. A
 	// replica that missed a rotation walks this list from the key it pins, so it
 	// can follow the master without being re-pinned. Signature does not cover
-	// the list: each link is verified in turn, and a link that does not follow
-	// from the pinned key is refused. Links carry no Rotations of their own.
+	// the list: each link is checked in turn, and it moves the key only when the
+	// key in use signed it. Links from before the replica's pinned key are
+	// skipped. Links carry no Rotations of their own.
 	Rotations []Snapshot `json:"rotations,omitempty"`
 }
 

@@ -22,6 +22,13 @@ const MaxSnapshotBytes = 4 << 20
 // If token is not empty, it is sent as "Authorization: Bearer". The token is
 // only for access; it does not replace the signature check.
 func Fetch(ctx context.Context, client *http.Client, url string, pub ed25519.PublicKey, token string) (Snapshot, error) {
+	return FetchWith(ctx, client, url, func(s Snapshot) error { return s.Verify(pub) }, token)
+}
+
+// FetchWith is Fetch with the check made by the caller. check receives the
+// decoded snapshot and returns an error to refuse it. A replica passes
+// Tracker.Check, which also follows the snapshot's rotation chain.
+func FetchWith(ctx context.Context, client *http.Client, url string, check func(Snapshot) error, token string) (Snapshot, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return Snapshot{}, err
@@ -54,7 +61,7 @@ func Fetch(ctx context.Context, client *http.Client, url string, pub ed25519.Pub
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err := s.Verify(pub); err != nil {
+	if err := check(s); err != nil {
 		return Snapshot{}, fmt.Errorf("snapshot from %s: %w", url, err)
 	}
 	return s, nil

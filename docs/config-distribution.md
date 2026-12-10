@@ -75,7 +75,7 @@ Una réplica sirve en `GET /config` y `GET /config/stream` la última instantán
 
 Una réplica acepta una instantánea solo si se cumplen todas estas condiciones, en este orden:
 
-1. La firma es válida con la clave que tiene fijada en ese momento (ver rotación).
+1. La firma es válida con la clave que tiene fijada en ese momento, siguiendo la cadena de rotaciones que trae la instantánea (ver rotación).
 2. `version` es mayor que la última versión aceptada. Una versión igual o menor se descarta, aunque esté firmada.
 3. Si hay `key_next`, es una clave pública válida y distinta de la actual.
 4. La configuración pasa la validación de arranque.
@@ -119,9 +119,13 @@ La clave pública fijada en las réplicas no cambia hasta que la réplica acepta
 2. Publicar una instantánea firmada con la clave **actual** y con `key_next` igual a la nueva clave pública (`publish -next`).
 3. Las réplicas que la aceptan cambian a la clave nueva. Desde la siguiente instantánea, el master firma con la clave nueva.
 
-Una réplica que estuvo apagada durante el paso 2 no puede verificar las instantáneas siguientes, porque solo conoce la clave anterior. Mientras sigue corriendo, conserva su última copia. Tras un reinicio sin estado válido, niega todo. Para recuperarla hay que poner la clave nueva en `sync.public_key` y borrar su archivo de estado.
+Cada instantánea publicada después del paso 2 lleva `rotations`: la lista de rotaciones anteriores, en orden. Una réplica que estuvo apagada durante el paso 2 la recorre desde la clave que tiene fijada. Solo una rotación que firmó la clave en uso cambia la clave; las anteriores a su clave fijada se omiten. No hace falta tocar su configuración. La cadena también queda en su archivo de estado, así que un reinicio sin master sigue la rotación.
+
+La lista empieza con la primera instantánea publicada por esta versión. Las rotaciones anteriores no están en el archivo: una réplica sin estado que todavía fije una clave anterior no puede seguirlas. Las réplicas nuevas deben instalarse con la clave actual.
 
 Si la clave actual se pierde, no hay forma de firmar una rotación válida. La clave debe tener una copia de respaldo fuera del servidor master.
+
+Probado en contenedores: una réplica apagada durante dos rotaciones y una publicación posterior recibió la versión nueva al arrancar, sin cambios en su configuración. Y tras un reinicio con el master y la réplica de origen apagados, restauró la versión 14 desde su disco y mantuvo la política.
 
 ## Seguridad
 

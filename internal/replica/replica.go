@@ -93,7 +93,7 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 	upToDate := false
 
 	for _, src := range s.sources {
-		snap, err := snapshot.Fetch(ctx, s.client, src, s.tracker.Key(), s.token)
+		snap, err := snapshot.FetchWith(ctx, s.client, src, s.tracker.Check, s.token)
 		if err != nil {
 			utils.CountConfigSyncError(syncReason(err, "fetch"))
 			problems = append(problems, err.Error())
@@ -127,6 +127,7 @@ func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
 	// tracker's lock while it runs the activation. The key read here is the one
 	// AcceptWith verifies with: only accepted snapshots change it.
 	prev, hadPrev := s.tracker.Current()
+	snap.Rotations = keptRotations(prev, hadPrev, snap.Rotations)
 	err := s.tracker.AcceptWith(snap, func(next snapshot.Snapshot) error {
 		return s.activate(next, prev, hadPrev)
 	})
@@ -139,6 +140,34 @@ func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
 	utils.SetConfigVersion(snap.Version)
 	s.logf("sync: applied version %d from %s", snap.Version, src)
 	return nil
+}
+
+// keptRotations returns the rotation chain to store with a new snapshot. It
+// keeps the rotations this replica already accepted, the previous snapshot among
+// them when it announced a key, and adds the ones the source sent that are newer.
+// A source that sends no chain therefore cannot make the replica forget a
+// rotation it followed.
+func keptRotations(prev snapshot.Snapshot, hadPrev bool, incoming []snapshot.Snapshot) []snapshot.Snapshot {
+	var out []snapshot.Snapshot
+	if hadPrev {
+		out = append(out, prev.Rotations...)
+		if prev.KeyNext != "" {
+			flat := prev
+			flat.Rotations = nil
+			out = append(out, flat)
+		}
+	}
+	var last uint64
+	if len(out) > 0 {
+		last = out[len(out)-1].Version
+	}
+	for _, l := range incoming {
+		if l.Version > last {
+			out = append(out, l)
+			last = l.Version
+		}
+	}
+	return out
 }
 
 // activate makes next the running configuration and saves it. If the save
