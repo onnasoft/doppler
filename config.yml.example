@@ -47,7 +47,7 @@ ACL:
 #   public_key: "<base64 public key from: snapshot keygen>"
 #   poll_seconds: 60   # how often to ask the sources for a newer snapshot
 #   token: "<replica token from: snapshot token -name NAME>"
-#   ca_file: "/etc/doppler/master-ca.pem"   # the master's certificate; trusted alone when set
+#   ca_file: "/etc/doppler/master-ca.crt"   # the master's ca.crt (from gen-certs.sh); trusted alone when set
 #
 # On the master instead (serves GET /config over TLS to listed replicas):
 # sync:
