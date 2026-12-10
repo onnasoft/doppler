@@ -173,7 +173,7 @@ Failed logins and blocked IPs are also logged on the `[AUTH]` lines, regardless 
 
 ## Metrics
 
-Metrics are served on their own HTTP listener, separate from the proxy ports, so a collector can scrape them without touching proxy traffic. It is off unless `metrics_addr` is set:
+Metrics are served on their own HTTP listener, separate from the proxy ports, so a collector can scrape them without touching proxy traffic. The installer turns them on at `127.0.0.1:9100`, which only processes on the same machine can reach. Set `metrics_addr` to another address to change that. It is off when `metrics_addr` is empty, which is the case for a configuration written by hand:
 
 ```yaml
 metrics_addr: ":9100"               # e.g. 0.0.0.0:9100 to accept scrapes from the network
@@ -675,7 +675,7 @@ Not done:
 - [x] Replicas that serve copies can be added with the installer or `set-replica.sh` (`DOPPLER_SERVE_NAME`, `DOPPLER_SERVE_TOKEN_SHA256`); reinstalling keeps them. Tested: a served replica added and then the replica reinstalled, and the downstream replica still received version 16 through it
 - [x] The installer issues a certificate for the names replicas use: `DOPPLER_TLS_NAMES` adds them to the certificate, and the certificate is generated again when it does not cover them (see [Install as a replica](#install-as-a-replica))
 - [x] Installations made before the `ca.crt` change: the installer generates a new certificate and CA when it finds a `tls.crt` made by `gen-certs.sh` and no `ca.crt`. It does not touch a certificate it did not make, and prints a warning instead. Clients that trusted the old certificate, and replicas that need the new CA, must be updated. Tested in a clean container: the old install was regenerated and the PAC kept working over TLS, a foreign certificate was kept with a warning, and a current install was left unchanged
-- [ ] Metrics are off by default (`metrics_addr` must be set)
+- [x] Metrics are on after install, on loopback only (`127.0.0.1:9100`). Set `metrics_addr` to expose them to other machines
 - [ ] `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history
 - [ ] `set-replica.sh` does not accept IPv6 literals in the source URL
 - [ ] Test scripts for the container runs are not in the repository

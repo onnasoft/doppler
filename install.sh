@@ -218,6 +218,13 @@ if ! grep -Eq '^tls_addr: *"?[^" #]' "$config"; then
   set_key tls_key "$config" "$cert_dir/tls.key"
 fi
 
+# Metrics on loopback unless metrics_addr already has a value. Local tools can
+# scrape them; to scrape from another machine, set metrics_addr to 0.0.0.0:9100
+# and restrict it with a firewall or metrics_allow.
+if ! grep -Eq '^metrics_addr: *"?[^" #]' "$config"; then
+  set_key metrics_addr "$config" "127.0.0.1:9100"
+fi
+
 echo "Creating system user..."
 if ! id -u "$app" >/dev/null 2>&1; then
   adduser "$app" \
