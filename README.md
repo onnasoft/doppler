@@ -339,13 +339,21 @@ Use the key the master signs with today, not the one it had at its first install
 
 Then install the replica with the master's details:
 
+The token goes in a file, not on the command line, so it does not end up in the shell history:
+
 ```sh
+TOKFILE=$(mktemp)                                  # readable only by you
+printf 'sync token: '; read -rs TOKEN; echo        # the token is not echoed
+printf '%s\n' "$TOKEN" > "$TOKFILE"; unset TOKEN
 curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | \
   sudo DOPPLER_MASTER_URL=https://master.example.com:5444/config \
        DOPPLER_MASTER_PUBLIC_KEY='<master.pub>' \
-       DOPPLER_SYNC_TOKEN='<token>' \
+       DOPPLER_SYNC_TOKEN_FILE="$TOKFILE" \
        DOPPLER_MASTER_CA=/path/to/master-ca.crt sh
+rm -f "$TOKFILE"
 ```
+
+`DOPPLER_SYNC_TOKEN` also works, but then the token is in the command line.
 
 `DOPPLER_TLS_NAMES` adds names to this instance's certificate, comma separated: the host names and IPv4 addresses that other replicas use to reach it. Replicas that copy from this instance need its name in the certificate. If the certificate does not cover the names, the installer generates a new certificate and CA. Replicas that trust the old `ca.crt` then need the new one, so run the installer on them with the new `DOPPLER_MASTER_CA`.
 
@@ -676,7 +684,7 @@ Not done:
 - [x] The installer issues a certificate for the names replicas use: `DOPPLER_TLS_NAMES` adds them to the certificate, and the certificate is generated again when it does not cover them (see [Install as a replica](#install-as-a-replica))
 - [x] Installations made before the `ca.crt` change: the installer generates a new certificate and CA when it finds a `tls.crt` made by `gen-certs.sh` and no `ca.crt`. It does not touch a certificate it did not make, and prints a warning instead. Clients that trusted the old certificate, and replicas that need the new CA, must be updated. Tested in a clean container: the old install was regenerated and the PAC kept working over TLS, a foreign certificate was kept with a warning, and a current install was left unchanged
 - [x] Metrics are on after install, on loopback only (`127.0.0.1:9100`). Set `metrics_addr` to expose them to other machines
-- [ ] `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history
+- [x] The replica token can be read from a file (`DOPPLER_SYNC_TOKEN_FILE`), so it stays out of the command line and the shell history. Passing it as `DOPPLER_SYNC_TOKEN` still works, but then it is in the history
 - [ ] `set-replica.sh` does not accept IPv6 literals in the source URL
 - [ ] Test scripts for the container runs are not in the repository
 - [ ] Release-to-release test: the master in the tests was built from source, not from the release

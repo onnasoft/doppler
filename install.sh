@@ -16,8 +16,11 @@
 # master with: snapshot token -name NAME, and the public key from master.pub:
 #   curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | \
 #     sudo DOPPLER_MASTER_URL=https://master.example.com:5444/config \
-#          DOPPLER_MASTER_PUBLIC_KEY=... DOPPLER_SYNC_TOKEN=... \
+#          DOPPLER_MASTER_PUBLIC_KEY=... DOPPLER_SYNC_TOKEN_FILE=/path/to/token \
 #          [DOPPLER_MASTER_CA=/path/to/master-ca.crt] sh
+#
+# Keep the token out of the command line: put it in a file that holds only the
+# token, and pass its path as DOPPLER_SYNC_TOKEN_FILE.
 #
 # Environment:
 #   DOPPLER_VERSION            release tag to install (default: latest)
@@ -27,6 +30,7 @@
 #                              this snapshot URL (https://host:port/config)
 #   DOPPLER_MASTER_PUBLIC_KEY  the master's public key (required with the URL)
 #   DOPPLER_SYNC_TOKEN         this replica's token (required with the URL)
+#   DOPPLER_SYNC_TOKEN_FILE    a file with the token instead of DOPPLER_SYNC_TOKEN
 #   DOPPLER_TLS_NAMES          names for this instance's certificate, comma
 #                              separated (host names, IPv4 addresses). Other
 #                              replicas use these names to reach it. A certificate
@@ -174,6 +178,13 @@ fi
 
 # Replica mode: the sync block of the config points at the master. Settings are
 # checked by set-replica.sh before anything in the config changes.
+# A token in a file keeps it out of the command line and the shell history.
+if [ -n "${DOPPLER_SYNC_TOKEN_FILE:-}" ]; then
+  [ -f "$DOPPLER_SYNC_TOKEN_FILE" ] || fail "DOPPLER_SYNC_TOKEN_FILE: no such file: $DOPPLER_SYNC_TOKEN_FILE"
+  DOPPLER_SYNC_TOKEN=$(tr -d '\r\n' < "$DOPPLER_SYNC_TOKEN_FILE")
+  export DOPPLER_SYNC_TOKEN
+fi
+
 replica=0
 if [ -n "${DOPPLER_MASTER_URL:-}" ] || [ -n "${DOPPLER_SERVE_NAME:-}" ]; then
   replica=1
