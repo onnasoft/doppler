@@ -488,7 +488,7 @@ It has no graphical interface and no administrative API. Its management is done 
 A master instance holds the shared configuration. Replica instances download it, receive changes in real time, and keep serving with their last accepted copy if the master or every source is unavailable. Design: [docs/config-distribution.md](docs/config-distribution.md).
 
 - [x] Signed configuration snapshots (Ed25519): signing and verification in `internal/snapshot`, key generation and signing with `cmd/snapshot`.
-- [x] Replicas pin the master's public key and verify every snapshot they download. The running service fetches from `sync.sources` at startup and every `sync.poll_seconds`, verifies each snapshot, and activates it only if it is newer and valid. The master endpoint `GET /config` is not implemented yet; the tests use a stand-in server.
+- [x] Replicas pin the master's public key and verify every snapshot they download. The running service fetches from `sync.sources` at startup and every `sync.poll_seconds`, verifies each snapshot, and activates it only if it is newer and valid. The master serves `GET /config` over TLS to replicas that present a token listed in `sync.replicas`.
 - [x] Monotonic version numbers: a replica never accepts an older version. Enforced by `snapshot.Tracker`, which also rejects equal versions and invalid signatures without changing the accepted snapshot. The running service does not use it yet.
 - [ ] Shared and local settings separated; listener addresses, certificates and `public_host` stay local.
 - [ ] Persistent connection (Server-Sent Events over HTTPS) for real-time changes, with reconnection and backoff.

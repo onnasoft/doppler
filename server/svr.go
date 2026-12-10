@@ -8,6 +8,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/handler"
+	"github.com/onnasoft/doppler/internal/replica"
 	"github.com/onnasoft/doppler/internal/utils"
 	"github.com/onnasoft/doppler/middleware"
 )
@@ -19,6 +20,7 @@ func Configure() (*http.Server, *http.Server) {
 	r := mux.NewRouter()
 	r.Use(middleware.Cors)
 	r.HandleFunc("/proxy.pac", servePAC).Methods("GET")
+	r.HandleFunc("/config", replica.ServeSnapshot).Methods("GET")
 
 	conf, _ := config.GetConfig()
 	h := handler.ProxyHandler(r)

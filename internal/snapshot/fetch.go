@@ -18,12 +18,18 @@ const MaxSnapshotBytes = 4 << 20
 //
 // The source does not matter: the master, another replica, or any mirror. Only
 // the signature is trusted.
-func Fetch(ctx context.Context, client *http.Client, url string, pub ed25519.PublicKey) (Snapshot, error) {
+//
+// If token is not empty, it is sent as "Authorization: Bearer". The token is
+// only for access; it does not replace the signature check.
+func Fetch(ctx context.Context, client *http.Client, url string, pub ed25519.PublicKey, token string) (Snapshot, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {

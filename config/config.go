@@ -51,6 +51,15 @@ type Sync struct {
 	PublicKey string   `yaml:"public_key"` // base64 Ed25519 public key of the master
 	// PollSeconds is how often a replica asks its sources for a newer snapshot.
 	PollSeconds int `yaml:"poll_seconds"`
+	// Token is presented to a source as "Authorization: Bearer". Set on replicas.
+	Token string `yaml:"token"`
+	// SnapshotFile is the signed snapshot this master serves on GET /config.
+	// Empty disables the endpoint. The file is read on each request, so a new
+	// snapshot is served as soon as it is written.
+	SnapshotFile string `yaml:"snapshot_file"`
+	// Replicas maps each replica name to the SHA-256 (hex) of its token. Only
+	// these tokens may read GET /config. Remove an entry to revoke a replica.
+	Replicas map[string]string `yaml:"replicas"`
 }
 
 type Config struct {

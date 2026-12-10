@@ -46,3 +46,10 @@ ACL:
 #     - "https://master.example.com:5443/config"
 #   public_key: "<base64 public key from: snapshot keygen>"
 #   poll_seconds: 60   # how often to ask the sources for a newer snapshot
+#   token: "<replica token from: snapshot token -name NAME>"
+#
+# On the master instead (serves GET /config over TLS to listed replicas):
+# sync:
+#   snapshot_file: "/etc/doppler/snapshot.json"   # written by: snapshot sign
+#   replicas:
+#     replica-a: "<sha-256 of the token, from: snapshot token -name replica-a>"

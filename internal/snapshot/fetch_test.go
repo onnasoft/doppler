@@ -45,7 +45,7 @@ func TestFetchAcceptsValidSnapshot(t *testing.T) {
 	body, pub := signedBody(t, 3, sampleConfig)
 	srv, client := serve(t, http.StatusOK, body)
 
-	got, err := Fetch(context.Background(), client, srv.URL, pub)
+	got, err := Fetch(context.Background(), client, srv.URL, pub, "")
 	if err != nil {
 		t.Fatalf("valid snapshot rejected: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestFetchRejectsWrongKey(t *testing.T) {
 	_, otherPub := signedBody(t, 3, sampleConfig)
 	srv, client := serve(t, http.StatusOK, body)
 
-	_, err := Fetch(context.Background(), client, srv.URL, otherPub)
+	_, err := Fetch(context.Background(), client, srv.URL, otherPub, "")
 	if !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("snapshot signed by another key accepted: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestFetchRejectsTamperedBody(t *testing.T) {
 	tampered := strings.Replace(string(body), "block", "permit", 1)
 	srv, client := serve(t, http.StatusOK, []byte(tampered))
 
-	_, err := Fetch(context.Background(), client, srv.URL, pub)
+	_, err := Fetch(context.Background(), client, srv.URL, pub, "")
 	if !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("tampered snapshot accepted: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestFetchRejectsUnsignedConfig(t *testing.T) {
 	_, pub := signedBody(t, 1, sampleConfig)
 	srv, client := serve(t, http.StatusOK, []byte(`{"version":9,"config":"ACL: {default: permit}","signature":""}`))
 
-	if _, err := Fetch(context.Background(), client, srv.URL, pub); !errors.Is(err, ErrInvalidSignature) {
+	if _, err := Fetch(context.Background(), client, srv.URL, pub, ""); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("unsigned config accepted: %v", err)
 	}
 }
@@ -89,7 +89,7 @@ func TestFetchRejectsHTTPError(t *testing.T) {
 	body, pub := signedBody(t, 3, sampleConfig)
 	srv, client := serve(t, http.StatusInternalServerError, body)
 
-	if _, err := Fetch(context.Background(), client, srv.URL, pub); err == nil {
+	if _, err := Fetch(context.Background(), client, srv.URL, pub, ""); err == nil {
 		t.Fatal("HTTP 500 accepted")
 	}
 }
@@ -102,7 +102,7 @@ func TestFetchRejectsOversizedBody(t *testing.T) {
 	}
 	srv, client := serve(t, http.StatusOK, big)
 
-	if _, err := Fetch(context.Background(), client, srv.URL, pub); err == nil {
+	if _, err := Fetch(context.Background(), client, srv.URL, pub, ""); err == nil {
 		t.Fatal("oversized snapshot accepted")
 	}
 }
@@ -115,7 +115,7 @@ func TestFetchRejectsUnreachableSource(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := Fetch(ctx, &http.Client{}, url, pub); err == nil {
+	if _, err := Fetch(ctx, &http.Client{}, url, pub, ""); err == nil {
 		t.Fatal("closed source accepted")
 	}
 }

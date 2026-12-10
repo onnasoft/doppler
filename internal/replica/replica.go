@@ -27,6 +27,7 @@ const minBackoff = time.Second
 // Syncer pulls snapshots from its sources and activates the newest valid one.
 type Syncer struct {
 	sources []string
+	token   string
 	pub     ed25519.PublicKey
 	tracker *snapshot.Tracker
 	client  *http.Client
@@ -53,6 +54,7 @@ func New(c config.Sync, client *http.Client, logf func(string, ...any)) (*Syncer
 	}
 	return &Syncer{
 		sources: c.Sources,
+		token:   c.Token,
 		pub:     pub,
 		tracker: snapshot.NewTracker(pub),
 		client:  client,
@@ -72,7 +74,7 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 	upToDate := false
 
 	for _, src := range s.sources {
-		snap, err := snapshot.Fetch(ctx, s.client, src, s.pub)
+		snap, err := snapshot.Fetch(ctx, s.client, src, s.pub, s.token)
 		if err != nil {
 			problems = append(problems, err.Error())
 			continue

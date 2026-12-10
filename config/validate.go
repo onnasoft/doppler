@@ -114,6 +114,15 @@ func Validate(c Config) []string {
 		}
 	}
 
+	for name, hash := range c.Sync.Replicas {
+		if name == "" {
+			add("sync.replicas: empty replica name")
+		}
+		if !isSHA256Hex(hash) {
+			add("sync.replicas.%s: must be the SHA-256 (64 hex characters) of its token", name)
+		}
+	}
+
 	if c.Auth.Enabled {
 		if c.TLSAddr == "" {
 			add("auth.enabled: requires tls_addr; credentials are only accepted over TLS")
@@ -135,6 +144,19 @@ func Validate(c Config) []string {
 		}
 	}
 	return errs
+}
+
+// isSHA256Hex reports whether s is 64 hexadecimal characters.
+func isSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // validACLEntry returns "" for a valid permit/block entry, or the reason it is not.

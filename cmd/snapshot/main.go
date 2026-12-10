@@ -4,12 +4,15 @@
 //	go run ./cmd/snapshot keygen -dir /etc/doppler/master
 //	go run ./cmd/snapshot sign -key /etc/doppler/master/master.key -config config.yml -version 42 -out snapshot.json
 //	go run ./cmd/snapshot verify -pub /etc/doppler/master/master.pub -in snapshot.json
+//	go run ./cmd/snapshot token -name replica-a
 //
 // keygen writes master.pub (public, pin it in each replica) and master.key
 // (private, mode 0600, keep it on the master only).
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onnasoft/doppler/internal/replica"
 	"github.com/onnasoft/doppler/internal/snapshot"
 )
 
@@ -33,6 +37,8 @@ func main() {
 		err = sign(os.Args[2:])
 	case "verify":
 		err = verify(os.Args[2:])
+	case "token":
+		err = token(os.Args[2:])
 	default:
 		usage()
 	}
@@ -43,7 +49,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: snapshot keygen -dir DIR | sign -key FILE -config FILE -version N [-out FILE] | verify -pub FILE -in FILE")
+	fmt.Fprintln(os.Stderr, "usage: snapshot keygen -dir DIR | sign -key FILE -config FILE -version N [-out FILE] | verify -pub FILE -in FILE | token -name NAME")
 	os.Exit(2)
 }
 
@@ -151,5 +157,27 @@ func verify(args []string) error {
 	}
 	fmt.Printf("valid: version %d, issued %s, %d bytes of configuration\n",
 		s.Version, s.IssuedAt.Format(time.RFC3339), len(strings.TrimSpace(s.Config)))
+	return nil
+}
+
+// token creates a random access token for one replica. The token goes into the
+// replica's sync.token; only its hash goes into the master's sync.replicas.
+func token(args []string) error {
+	fs := flag.NewFlagSet("token", flag.ExitOnError)
+	name := fs.String("name", "", "replica name, as it appears in sync.replicas")
+	fs.Parse(args)
+	if *name == "" {
+		return errors.New("-name is required")
+	}
+
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	tok := base64.RawURLEncoding.EncodeToString(raw)
+	fmt.Fprintf(os.Stderr, "Put this token in the replica's config as sync.token (shown once):\n")
+	fmt.Println(tok)
+	fmt.Fprintf(os.Stderr, "Put this line under sync.replicas in the master's config:\n")
+	fmt.Printf("  %s: %q\n", *name, replica.TokenHash(tok))
 	return nil
 }
