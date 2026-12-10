@@ -116,7 +116,7 @@ func TestRestoreRejectsTamperedOrForeignStateFile(t *testing.T) {
 
 	// A file signed by another key.
 	foreign, _ := snapshot.Sign(mustPriv(t, other), 9, timeNow(), policyPermit)
-	if err := saveState(state, foreign, nil); err != nil {
+	if err := saveState(state, foreign); err != nil {
 		t.Fatal(err)
 	}
 	s := newSyncerAt(t, m, state, newSource(t, m.snapshot(t, 1, policyBlock)))
@@ -155,7 +155,7 @@ func TestSaveStateIsAtomicAndPrivate(t *testing.T) {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
 	snap, _ := snapshot.Sign(mustPriv(t, m), 1, timeNow(), policyBlock)
-	if err := saveState(state, snap, nil); err != nil {
+	if err := saveState(state, snap); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(state)

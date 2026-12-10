@@ -41,9 +41,6 @@ type Syncer struct {
 	token     string
 	statePath string
 	tracker   *snapshot.Tracker
-	// rotations are the accepted snapshots that announced a new key, before the
-	// current one. They are saved with the state, so a restart can follow them.
-	rotations []snapshot.Snapshot
 	client    *http.Client
 	poll      time.Duration
 	logf      func(format string, args ...any)
@@ -130,12 +127,8 @@ func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
 	// tracker's lock while it runs the activation. The key read here is the one
 	// AcceptWith verifies with: only accepted snapshots change it.
 	prev, hadPrev := s.tracker.Current()
-	rotations := s.rotations
-	if hadPrev && prev.KeyNext != "" {
-		rotations = append(append([]snapshot.Snapshot(nil), rotations...), prev)
-	}
 	err := s.tracker.AcceptWith(snap, func(next snapshot.Snapshot) error {
-		return s.activate(next, rotations, prev, hadPrev)
+		return s.activate(next, prev, hadPrev)
 	})
 	if err != nil {
 		if !errors.Is(err, snapshot.ErrNotNewer) {
@@ -143,7 +136,6 @@ func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
 		}
 		return err
 	}
-	s.rotations = rotations
 	utils.SetConfigVersion(snap.Version)
 	s.logf("sync: applied version %d from %s", snap.Version, src)
 	return nil
@@ -152,11 +144,11 @@ func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
 // activate makes next the running configuration and saves it. If the save
 // fails, the previous configuration is restored, so the running state never
 // goes ahead of what is on disk.
-func (s *Syncer) activate(next snapshot.Snapshot, rotations []snapshot.Snapshot, prev snapshot.Snapshot, hadPrev bool) error {
+func (s *Syncer) activate(next snapshot.Snapshot, prev snapshot.Snapshot, hadPrev bool) error {
 	if err := s.apply(next); err != nil {
 		return err
 	}
-	if err := saveState(s.statePath, next, rotations); err != nil {
+	if err := saveState(s.statePath, next); err != nil {
 		s.restore(prev, hadPrev)
 		return &stageError{stage: "save", err: fmt.Errorf("saving snapshot: %w", err)}
 	}
@@ -203,15 +195,13 @@ func (s *Syncer) restoreSaved() error {
 	if err != nil || !ok {
 		return err
 	}
-	// Start from the configured key and accept each rotation in turn, as a
-	// download would. Each step is verified, so the key that signed the
-	// restored snapshot is one the pinned master key vouched for.
-	t := snapshot.NewTracker(s.tracker.Key())
-	for _, r := range rotations {
-		if err := t.AcceptWith(r, nil); err != nil {
-			return fmt.Errorf("restoring saved key rotation: %w", err)
-		}
+	if len(snap.Rotations) == 0 {
+		snap.Rotations = rotations
 	}
+	// The saved snapshot carries its rotation chain. Starting from the
+	// configured key, it is verified link by link, so the key that signed it is
+	// one the pinned master key vouched for.
+	t := snapshot.NewTracker(s.tracker.Key())
 	err = t.AcceptWith(snap, func(next snapshot.Snapshot) error {
 		return s.apply(next)
 	})
@@ -219,11 +209,10 @@ func (s *Syncer) restoreSaved() error {
 		return fmt.Errorf("restoring saved snapshot: %w", err)
 	}
 	s.tracker = t
-	s.rotations = rotations
 	utils.SetConfigVersion(snap.Version)
 	s.logf("sync: restored version %d from %s", snap.Version, s.statePath)
-	if len(rotations) > 0 {
-		s.logf("sync: followed %d master key rotation(s) recorded in %s", len(rotations), s.statePath)
+	if len(snap.Rotations) > 0 {
+		s.logf("sync: followed %d master key rotation(s) recorded in %s", len(snap.Rotations), s.statePath)
 	}
 	return nil
 }

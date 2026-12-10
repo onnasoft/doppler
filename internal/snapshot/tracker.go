@@ -50,17 +50,21 @@ func (t *Tracker) AcceptWith(s Snapshot, apply func(Snapshot) error) error {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := s.Verify(t.pub); err != nil {
-		return err
-	}
 	if t.has && s.Version <= t.current.Version {
 		return ErrNotNewer
+	}
+	pub, err := t.signingKey(s)
+	if err != nil {
+		return err
+	}
+	if err := s.Verify(pub); err != nil {
+		return err
 	}
 	next, err := s.NextKey()
 	if err != nil {
 		return fmt.Errorf("key_next: %w", err)
 	}
-	if next != nil && ed25519.PublicKey(next).Equal(t.pub) {
+	if next != nil && ed25519.PublicKey(next).Equal(pub) {
 		return errors.New("key_next is the current key")
 	}
 	if apply != nil {
@@ -70,10 +74,38 @@ func (t *Tracker) AcceptWith(s Snapshot, apply func(Snapshot) error) error {
 	}
 	t.current = s
 	t.has = true
+	t.pub = pub
 	if next != nil {
 		t.pub = next
 	}
 	return nil
+}
+
+// signingKey returns the key that signed s. It starts from the pinned key and
+// follows s.Rotations in order, verifying each link. Links at or below the
+// accepted version were followed already and are not checked again. The caller
+// holds t.mu.
+func (t *Tracker) signingKey(s Snapshot) (ed25519.PublicKey, error) {
+	pub := t.pub
+	var last uint64
+	for _, link := range s.Rotations {
+		if link.Version <= last || link.Version >= s.Version {
+			return nil, fmt.Errorf("rotation chain: version %d is out of order", link.Version)
+		}
+		last = link.Version
+		if t.has && link.Version <= t.current.Version {
+			continue
+		}
+		if err := link.Verify(pub); err != nil {
+			return nil, fmt.Errorf("rotation to version %d: %w", link.Version, err)
+		}
+		next, err := link.NextKey()
+		if err != nil || next == nil {
+			return nil, fmt.Errorf("rotation to version %d does not announce a key", link.Version)
+		}
+		pub = next
+	}
+	return pub, nil
 }
 
 // Key returns the public key that the next snapshot must be signed with.

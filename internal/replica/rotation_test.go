@@ -91,7 +91,8 @@ func TestRestartRefusesForgedRotationChain(t *testing.T) {
 	// pinned. The chain must start at the configured key, so it is refused.
 	link, _ := snapshot.SignRotation(attacker.priv, other.public(t), 1, time.Now(), policyBlock)
 	fake, _ := snapshot.Sign(other.priv, 2, time.Now(), policyPermit)
-	if err := saveState(state, fake, []snapshot.Snapshot{link}); err != nil {
+	fake.Rotations = []snapshot.Snapshot{link}
+	if err := saveState(state, fake); err != nil {
 		t.Fatal(err)
 	}
 
@@ -104,17 +105,57 @@ func TestRestartRefusesForgedRotationChain(t *testing.T) {
 	}
 }
 
-func TestReplicaWithoutStateCannotFollowRotationItDidNotSee(t *testing.T) {
+func TestReplicaOfflineDuringRotationFollowsChain(t *testing.T) {
 	m1, m2 := newMaster(t), newMaster(t)
-	// The replica was offline during the rotation. The master now serves only
-	// snapshots signed by the new key, and the replica still pins the old one.
-	src := newSource(t, m2.snapshot(t, 5, policyPermit))
-	s := newSyncer(t, m1, src)
+	// The replica pinned m1 and was offline while the master moved to m2. The
+	// master's snapshot carries the rotation, so the replica follows it without
+	// being re-pinned.
+	link, err := snapshot.SignRotation(m1.priv, m2.public(t), 5, time.Now(), policyBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := snapshot.Sign(m2.priv, 6, time.Now(), policyPermit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Rotations = []snapshot.Snapshot{link}
+	data, err := next.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSyncer(t, m1, newSource(t, data))
+	if _, err := s.Once(t.Context()); err != nil {
+		t.Fatalf("missed rotation not followed: %v", err)
+	}
+	if s.Version() != 6 {
+		t.Fatalf("version %d, want 6", s.Version())
+	}
+}
+
+func TestReplicaRefusesMissedRotationSignedByUnknownKey(t *testing.T) {
+	m1, m2 := newMaster(t), newMaster(t)
+	attacker := newMaster(t)
+	// The chain's first link is not signed by the pinned key, so the snapshot
+	// that follows it is not trusted either, even though m2 signed it.
+	link, err := snapshot.SignRotation(attacker.priv, m2.public(t), 5, time.Now(), policyBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := snapshot.Sign(m2.priv, 6, time.Now(), policyPermit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Rotations = []snapshot.Snapshot{link}
+	data, err := next.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSyncer(t, m1, newSource(t, data))
 	if _, err := s.Once(t.Context()); err == nil {
-		t.Fatal("snapshot from an unknown key accepted")
+		t.Fatal("snapshot behind a forged rotation accepted")
 	}
 	if s.Version() != 0 {
-		t.Fatalf("version %d accepted from an unknown key", s.Version())
+		t.Fatalf("version %d accepted behind a forged rotation", s.Version())
 	}
 	if c, _ := config.GetConfig(); c.ACL.Default != "block" {
 		t.Fatal("replica did not deny all")

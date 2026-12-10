@@ -12,14 +12,15 @@ import (
 
 // stateFile is what the replica keeps on disk:
 //
-//   - Rotations: the snapshots accepted before the current one that announced a
-//     new key (key_next), in order. Each was signed by the key before it.
-//   - Snapshot: the last accepted snapshot.
+//   - Rotations: the earlier key rotations of the snapshot, the same list that
+//     the snapshot carries (see snapshot.Snapshot.Rotations). It is kept beside
+//     the snapshot so the file reads the same as before.
+//   - Snapshot: the last accepted snapshot, without its rotation list.
 //
 // Keys are not stored. On restart the replica starts from the key in its
-// configuration and accepts each rotation in turn, so the key in use is always
-// one that the pinned master key signed for. A state file that does not follow
-// that chain is not used.
+// configuration and follows the rotation list, so the key in use is always one
+// that the pinned master key signed for. A state file that does not follow that
+// chain is not used.
 type stateFile struct {
 	Rotations []snapshot.Snapshot `json:"rotations,omitempty"`
 	Snapshot  snapshot.Snapshot   `json:"snapshot"`
@@ -29,7 +30,9 @@ type stateFile struct {
 // atomically: the data goes to a temporary file in the same directory, is
 // synced, and then renamed over path. A crash leaves either the old file or the
 // new one, never a partial file.
-func saveState(path string, s snapshot.Snapshot, rotations []snapshot.Snapshot) error {
+func saveState(path string, s snapshot.Snapshot) error {
+	rotations := s.Rotations
+	s.Rotations = nil
 	data, err := json.MarshalIndent(stateFile{Rotations: rotations, Snapshot: s}, "", "  ")
 	if err != nil {
 		return err

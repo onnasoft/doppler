@@ -88,6 +88,16 @@ func publish(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Carry the rotation history forward. The previous snapshot joins it when it
+	// announced a key, so a replica that missed the rotation can still follow it.
+	if hasPrev {
+		s.Rotations = append([]snapshot.Snapshot(nil), prev.Rotations...)
+		if prev.KeyNext != "" {
+			flat := prev
+			flat.Rotations = nil
+			s.Rotations = append(s.Rotations, flat)
+		}
+	}
 	// Check the result the way a replica will, before it replaces the file.
 	if err := s.Verify(priv.Public().(ed25519.PublicKey)); err != nil {
 		return err

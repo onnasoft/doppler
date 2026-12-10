@@ -49,6 +49,13 @@ type Snapshot struct {
 	// snapshot. Empty when the key does not change.
 	KeyNext   string `json:"key_next,omitempty"`
 	Signature string `json:"signature"`
+	// Rotations are the earlier key rotations, oldest first. Each is a snapshot
+	// that announced a key (key_next) and was signed by the key before it. A
+	// replica that missed a rotation walks this list from the key it pins, so it
+	// can follow the master without being re-pinned. Signature does not cover
+	// the list: each link is verified in turn, and a link that does not follow
+	// from the pinned key is refused. Links carry no Rotations of their own.
+	Rotations []Snapshot `json:"rotations,omitempty"`
 }
 
 // message is the byte string that is signed.
