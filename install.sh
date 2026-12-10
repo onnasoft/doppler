@@ -27,6 +27,10 @@
 #                              this snapshot URL (https://host:port/config)
 #   DOPPLER_MASTER_PUBLIC_KEY  the master's public key (required with the URL)
 #   DOPPLER_SYNC_TOKEN         this replica's token (required with the URL)
+#   DOPPLER_TLS_NAMES          names for this instance's certificate, comma
+#                              separated (host names, IPv4 addresses). Other
+#                              replicas use these names to reach it. A certificate
+#                              that does not cover them is generated again.
 #   DOPPLER_MASTER_CA          the master's CA certificate, copied to
 #                              /etc/doppler/master-ca.crt when the master uses a
 #                              private CA (optional)
@@ -124,10 +128,29 @@ fi
 install -m 0644 "$stage/proxy.pac" "$conf_dir/proxy.pac"
 install -m 0644 "$stage/$app.service" /etc/systemd/system/$app.service
 
-# TLS certificate: generated once, kept on reinstall.
+# TLS certificate: generated once and kept on reinstall. If DOPPLER_TLS_NAMES
+# lists names the certificate does not cover yet, it is generated again. That
+# also replaces the CA, so replicas that trust the old ca.crt must be given the
+# new one.
+cert_covers() {
+  openssl x509 -in "$cert_dir/tls.crt" -noout -text 2>/dev/null |
+    grep -Eq "(DNS|IP Address):$1(,|\$)"
+}
+regenerate=0
 if [ ! -f "$cert_dir/tls.crt" ] || [ ! -f "$cert_dir/tls.key" ]; then
+  regenerate=1
+elif [ -n "${DOPPLER_TLS_NAMES:-}" ]; then
+  for name in $(printf '%s' "$DOPPLER_TLS_NAMES" | tr ',' ' '); do
+    if ! cert_covers "$name"; then
+      echo "The certificate does not cover $name; generating a new one..."
+      regenerate=1
+      break
+    fi
+  done
+fi
+if [ "$regenerate" -eq 1 ]; then
   echo "Generating TLS certificate..."
-  sh "$stage/scripts/gen-certs.sh" "$cert_dir"
+  DOPPLER_TLS_NAMES=${DOPPLER_TLS_NAMES:-} sh "$stage/scripts/gen-certs.sh" "$cert_dir"
 fi
 
 # Replica mode: the sync block of the config points at the master. Settings are

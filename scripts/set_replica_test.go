@@ -257,3 +257,37 @@ func TestServeRejectsBadValues(t *testing.T) {
 		t.Fatal("file changed on a rejected value")
 	}
 }
+
+func genCerts(t *testing.T, dir string, names string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("sh", "gen-certs.sh", dir)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "DOPPLER_TLS_NAMES=" + names}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestGenCertsCoversRequestedNames(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := genCerts(t, dir, "doppler-c, 10.0.0.5"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	text, err := exec.Command("openssl", "x509", "-in", filepath.Join(dir, "tls.crt"), "-noout", "-text").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"DNS:localhost", "IP Address:127.0.0.1", "DNS:doppler-c", "IP Address:10.0.0.5"} {
+		if !strings.Contains(string(text), want) {
+			t.Fatalf("missing %s in certificate:\n%s", want, text)
+		}
+	}
+}
+
+func TestGenCertsRefusesInvalidName(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := genCerts(t, dir, "bad;name"); err == nil {
+		t.Fatalf("invalid name accepted: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tls.crt")); err == nil {
+		t.Fatal("certificate written for an invalid name")
+	}
+}

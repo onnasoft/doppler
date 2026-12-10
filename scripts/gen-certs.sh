@@ -8,11 +8,29 @@
 # working. The CA is only a trust anchor: its key is deleted after signing, so
 # nothing on the machine can issue further certificates.
 #
+# DOPPLER_TLS_NAMES adds names to the certificate, comma or space separated:
+# host names (DNS) and IPv4 addresses. Replicas reach their source by the name
+# in its URL, so the source's certificate must include that name. localhost and
+# 127.0.0.1 are always included.
+#
 # Usage: sh scripts/gen-certs.sh [cert_dir]
 set -e
 
 cert_dir="${1:-certs}"
 mkdir -p "$cert_dir"
+
+# Build the subjectAltName list: localhost, 127.0.0.1, then DOPPLER_TLS_NAMES.
+san="DNS:localhost,IP:127.0.0.1"
+for name in $(printf '%s' "${DOPPLER_TLS_NAMES:-}" | tr ',' ' '); do
+  if printf '%s' "$name" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    san="$san,IP:$name"
+  elif printf '%s' "$name" | grep -Eq '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$'; then
+    san="$san,DNS:$name"
+  else
+    echo "error: DOPPLER_TLS_NAMES has an invalid name: $name" >&2
+    exit 1
+  fi
+done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
@@ -30,7 +48,7 @@ cat > "$tmp/server.ext" <<EOF
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=DNS:localhost,IP:127.0.0.1
+subjectAltName=$san
 EOF
 
 openssl req -newkey rsa:2048 -nodes \

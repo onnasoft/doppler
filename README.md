@@ -347,6 +347,8 @@ curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.
        DOPPLER_MASTER_CA=/path/to/master-ca.crt sh
 ```
 
+`DOPPLER_TLS_NAMES` adds names to this instance's certificate, comma separated: the host names and IPv4 addresses that other replicas use to reach it. Replicas that copy from this instance need its name in the certificate. If the certificate does not cover the names, the installer generates a new certificate and CA. Replicas that trust the old `ca.crt` then need the new one, so run the installer on them with the new `DOPPLER_MASTER_CA`.
+
 `DOPPLER_MASTER_CA` is the master's `ca.crt` (from `gen-certs.sh`) and is needed only when the master's certificate is not from a public CA. The installer writes the `sync` block of `/etc/doppler/config.yml` and copies the CA to `/etc/doppler/master-ca.crt`. Running the installer again without the `DOPPLER_MASTER_*` variables keeps that block. To change the master, run it again with the new values; the block is replaced.
 
 ### Remove
@@ -667,7 +669,7 @@ Not done:
 
 - [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations. Install new replicas with the current key (see [Install as a replica](#install-as-a-replica))
 - [x] Replicas that serve copies can be added with the installer or `set-replica.sh` (`DOPPLER_SERVE_NAME`, `DOPPLER_SERVE_TOKEN_SHA256`); reinstalling keeps them. Tested: a served replica added and then the replica reinstalled, and the downstream replica still received version 16 through it
-- [ ] Installer does not issue a certificate for the names replicas use; `gen-certs.sh` only covers `localhost` and `127.0.0.1`
+- [x] The installer issues a certificate for the names replicas use: `DOPPLER_TLS_NAMES` adds them to the certificate, and the certificate is generated again when it does not cover them (see [Install as a replica](#install-as-a-replica))
 - [ ] Installations made before the `ca.crt` change need `gen-certs.sh` run again
 - [ ] Metrics are off by default (`metrics_addr` must be set)
 - [ ] `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history
