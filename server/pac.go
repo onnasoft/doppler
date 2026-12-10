@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"text/template"
 
 	"github.com/juliotorresmoreno/doppler/config"
@@ -29,6 +30,11 @@ func servePAC(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "invalid tls_addr", http.StatusInternalServerError)
 		return
+	}
+	if conf.PACPort != 0 {
+		// Clients reach the proxy through a front end (e.g. nginx on 443), so the
+		// port in the PAC can differ from the port Doppler listens on.
+		tlsPort = strconv.Itoa(conf.PACPort)
 	}
 
 	host := conf.PublicHost

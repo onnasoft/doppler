@@ -105,6 +105,21 @@ func TestPACUsesPublicHostWhenSet(t *testing.T) {
 	}
 }
 
+func TestPACUsesPACPortWhenSet(t *testing.T) {
+	pacSetup(t, pacTemplate, func(c *config.Config) {
+		c.PublicHost = "vpn.example.org"
+		c.PACPort = 443
+	})
+	req := httptest.NewRequest("GET", "/proxy.pac", nil)
+	req.RemoteAddr = "10.0.0.1:1"
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	servePAC(rec, req)
+	if !strings.Contains(rec.Body.String(), "HTTPS vpn.example.org:443") {
+		t.Errorf("pac_port not used: %q", rec.Body.String())
+	}
+}
+
 func TestPACMissingFileIs404(t *testing.T) {
 	config.SetPath(filepath.Join(t.TempDir(), "config.yml"))
 	config.Set(config.Config{TLSAddr: ":5443", ACL: config.ACL{Default: "permit"}})
