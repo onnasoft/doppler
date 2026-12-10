@@ -272,6 +272,15 @@ The IPv6 destination test is skipped when the machine has no IPv6 loopback.
 - Go 1.26 or later (see `go.mod`).
 - Linux with systemd for the service installer.
 
+### Run on a server
+
+```bash
+server/run.sh                       # uses config.yml in the repository root
+server/run.sh /etc/doppler/config.yml
+```
+
+Builds the current code, generates the TLS certificate if the configuration points to missing `tls.crt`/`tls.key` files, copies `proxy.pac` next to the configuration, and runs Doppler in the foreground. Stop it with Ctrl+C or `SIGTERM`. Use `install.sh` instead if you want it to start at boot.
+
 ### Run locally (development)
 
 ```bash
@@ -343,6 +352,64 @@ Point the browser's automatic proxy configuration at `https://<host>:5443/proxy.
 ### Checks
 
 Run `go test ./...` before deploying. CI (`.github/workflows/ci.yml`) runs the same checks on every push.
+
+## Client Setup
+
+Clients connect to Doppler's TLS port (`tls_addr`, default `5443`). Each client needs three things: the proxy address, a username and password (when auth is on), and, for self-signed certificates, a trust decision.
+
+### Where to get the PAC
+
+Browsers can load the proxy settings from the PAC file:
+
+- Remote server: `https://<host>:5443/proxy.pac`
+- Same machine: `https://127.0.0.1:5443/proxy.pac`
+
+The PAC is served over HTTP only to clients on the same machine. Remote clients must use HTTPS.
+
+### Firefox
+
+1. Settings → General → Network Settings → **Automatic proxy configuration URL**.
+2. Enter the PAC URL and press **Reload**.
+3. Browse to a site. Firefox asks for the username and password.
+
+With a self-signed certificate, Firefox first shows a certificate warning for the proxy: visit the PAC URL, accept the risk, and then reload the settings. With a certificate from a public authority (for example Let's Encrypt), there is no warning.
+
+### Chrome or Chromium on Linux
+
+Chrome reads the system proxy settings, so pass the PAC URL on the command line:
+
+```bash
+google-chrome --proxy-pac-url=https://<host>:5443/proxy.pac
+```
+
+With a self-signed certificate, Chrome must also trust it. Import it into the NSS database as a trusted server certificate:
+
+```bash
+certutil -d sql:$HOME/.pki/nssdb -A -t "P,," -n doppler-proxy -i tls.crt
+```
+
+Restart Chrome after importing. Snap and Flatpak builds use their own profile directories, so the certificate must be imported there.
+
+### curl
+
+```bash
+curl -x https://<host>:5443 -U <user>:<password> https://example.com/
+```
+
+With a self-signed certificate, add `--proxy-cacert tls.crt`.
+
+### Other applications
+
+Applications that let you set an HTTP proxy manually can use Doppler if they support an **HTTPS** proxy (TLS to the proxy). Enter the host, port `5443`, and the username and password. Applications that only support plain HTTP proxies cannot use Doppler while auth is on, because credentials are refused on the plain listener.
+
+### Common responses
+
+| Status | Meaning |
+|---|---|
+| `407 Proxy Authentication Required` | No credentials were sent, or they are wrong. Check the username and password. |
+| `403 Forbidden` | The policy denies the destination (or the name does not resolve and is not permitted). The access log shows the reason. |
+| `503 Service Unavailable` | The destination could not be reached, or the connection limit is full. |
+| Certificate error at the proxy | The client does not trust the certificate. Import it, or use a certificate from a public authority. |
 
 ## Transparent Traffic Redirection
 
