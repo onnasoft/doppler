@@ -603,31 +603,42 @@ go run ./cmd/snapshot publish -key /etc/doppler/master-new/master.key \
 
 Replicas that accept step 2 switch to the new key from the next snapshot on, and their state file keeps the chain, so a restart still follows it. A replica that was offline through step 2 cannot verify later snapshots. While it keeps running it serves its last accepted copy; after a restart without valid state it denies all. To bring it back, set its `sync.public_key` to the new key and delete its state file. Destroy the old private key only after every replica has synced past step 2.
 
-### Verified
+### Checklist
 
-The following were checked with systemd containers (a master, a replica, a second replica that copies from the first, and the published `v0.1.2` installer run in a clean container, without the source tree or Go):
+Done, and checked in systemd containers unless noted:
 
-- publishing a change and receiving it by stream, in about 2 seconds through a chain of two replicas;
-- catching up after a master outage (the replica resumes within `poll_seconds`);
-- token revocation: the replica keeps its last version and reports errors; restoring the token resumes sync;
-- key rotation, including a restart while the master is down, which follows the chain;
-- restart of a replica with the master and the upstream replica down: it restores its last version from disk and enforces the policy;
-- proxy logins through a replica's TLS listener: correct password, wrong password, no credentials, blocked destination, and credentials over the plain port (refused);
-- a configuration that fails validation is refused and the published file is unchanged;
-- a master stop with a replica streaming takes milliseconds, and the stream ends cleanly.
+- [x] Signed snapshots (Ed25519), verified by every replica with the pinned master key
+- [x] Versions only move forward; a replica refuses older, equal or invalid snapshots (unit tests)
+- [x] Live changes over TLS (`GET /config/stream`), with backoff capped at `poll_seconds` and at one hour
+- [x] Polling fallback for sources without a stream
+- [x] Replicas serve their accepted snapshot to other replicas (chain master → A → B)
+- [x] Saved state survives restarts; a restarted replica follows the key-rotation chain, and restores from disk with the master and upstream down
+- [x] Cold start denies all until the first valid snapshot
+- [x] Key rotation through `key_next`, including a restart while the master is down
+- [x] Per-replica tokens, TLS only, read-only
+- [x] Metrics: `doppler_config_version`, `doppler_config_age_seconds`, `doppler_config_sync_errors_total{reason}`
+- [x] Publishing with validation, signing, and refusals; the published file keeps the owner so the service can read it
+- [x] Publishing accepts `auth.enabled` without a local TLS listener; replicas without TLS refuse it when they apply it
+- [x] Proxy logins through a replica's TLS listener: correct and wrong password, no credentials, blocked host, plain port refused
+- [x] Credentials and password hashes do not appear in the replica's log
+- [x] Master stop with a replica streaming takes milliseconds; open streams are closed at shutdown
+- [x] Replica installer from the published release (`v0.1.2`), run in a clean container without the source tree or Go
+- [x] Invalid configuration refused by `publish`; published file unchanged
+- [x] Unit tests for snapshot format, tracker, state and restart rules, stream, publish, and `set-replica.sh`
 
-Unit tests cover the snapshot format, the tracker, the replica state and restart rules, the stream, the publish command and the replica installer script.
+Not done:
 
-### Known limits and not done yet
-
-- **No master failover.** Only the master publishes. If it is lost, no other instance can publish until it is restored from its key and snapshot file.
-- **Replicas offline during a key rotation** must be re-pinned by hand (see above).
-- **The installer does not configure a replica that serves copies.** Adding `sync.replicas` is manual, and so is any certificate whose name the other replicas use.
-- **Certificates.** `scripts/gen-certs.sh` creates a certificate for `localhost` and `127.0.0.1` only. A replica that reaches its master by another name needs a certificate with that name, issued by the same CA. Installations made before the `ca.crt` change have no CA certificate; run `gen-certs.sh` again to get one.
-- **Metrics are off by default.** Set `metrics_addr` to see the `doppler_config_*` metrics.
-- **Installer token.** `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history.
-- **Host names.** `set-replica.sh` accepts host names and IPv4 addresses in the source URL, not IPv6 literals.
-- **Not tested:** the login lockout after repeated failures (`max_failures`) in a replica, real browsers, and load.
+- [ ] Master failover: only the master publishes; if it is lost, nothing can publish until it is restored from its key and snapshot file
+- [ ] Replicas offline during a key rotation must be re-pinned by hand
+- [ ] Installer does not add `sync.replicas`, so a replica that serves copies must be set up by hand
+- [ ] Installer does not issue a certificate for the names replicas use; `gen-certs.sh` only covers `localhost` and `127.0.0.1`
+- [ ] Installations made before the `ca.crt` change need `gen-certs.sh` run again
+- [ ] Metrics are off by default (`metrics_addr` must be set)
+- [ ] `DOPPLER_SYNC_TOKEN` is passed as an environment variable, so it can end up in the shell history
+- [ ] `set-replica.sh` does not accept IPv6 literals in the source URL
+- [ ] Test scripts for the container runs are not in the repository
+- [ ] Release-to-release test: the master in the tests was built from source, not from the release
+- [ ] Not tested: `max_failures` lockout on a replica, real browsers, load
 
 ## Future Improvements
 
