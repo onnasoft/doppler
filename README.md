@@ -136,6 +136,7 @@ For CONNECT tunnels and WebSocket connections, Doppler:
 - **Closes idle tunnels** after `idle_timeout` seconds with no traffic (default 300; `0` disables this).
 - **Applies `limit` (KB/s) to each direction.** Traffic in both directions is throttled.
 - **Connects only to the addresses the ACL approved** (see "Policy evaluation").
+- **Does not use DNS TTL:** the decision is taken per request from the DNS answer at that moment. Doppler creates no firewall rules and keeps no address allowed or blocked after the request ends.
 - **Does not reuse destination connections:** each CONNECT tunnel, and each forwarded HTTP request, opens its own connection to the destination, and closes it when the request ends. Nothing is pooled, so a connection approved for one request is never reused for another.
 - **Shuts down cleanly:** on SIGINT or SIGTERM, Doppler refuses new tunnels, closes the open ones (both sides see the close), and then stops the HTTP listeners, waiting up to 5 seconds for in-flight requests.
 
@@ -229,6 +230,8 @@ sudo systemctl kill -s HUP doppler
 ```
 
 The new file is validated first. If it is invalid, Doppler logs the reason and keeps the running configuration. If it is valid, it takes effect for the next request or connection: ACL, auth users and limits, access logging, and `metrics_allow`.
+
+A reload does **not** affect tunnels that are already open. They keep the policy under which they were approved until they end, `idle_timeout` closes them, or `max_tunnel_seconds` is reached. To apply a policy change to an open tunnel, the tunnel must end by one of those means.
 
 Some settings are read only when the listeners start: `addr`, `tls_addr`, `tls_cert`, `tls_key`, `metrics_addr`, `max_connections`, `read_timeout`, `write_timeout`, and `max_header_bytes`. If a reload changes one of them, Doppler logs that it needs a restart and keeps the running value. Restart the service to apply it.
 
@@ -482,4 +485,4 @@ Today, Doppler remains an independent project exploring practical approaches to 
 
 ## License
 
-See the repository's LICENSE file for licensing information.
+The repository does not yet include a LICENSE file. Until one is added, no license to use, copy, modify or distribute this code is granted. Ownership of the code and any licensing terms are pending review.
