@@ -37,7 +37,16 @@ ACL:
   default: permit
   permit:
   block:
-    - example.com
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 100.64.0.0/10      # CGNAT
+    - 0.0.0.0/8
+    - "::1/128"
+    - "fc00::/7"         # IPv6 privadas
+    - "fe80::/10"        # IPv6 link-local
 # Replication. A replica downloads signed snapshots from these URLs and
 # verifies them with the master's public key. Leave sources empty to run
 # standalone. The installer writes this block for you when given

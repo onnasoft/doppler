@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Veilgate",
+  "version": "0.1.0",
+  "description": "Sends browser traffic through a Veilgate proxy, using your proxy login.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "extension@veilgate.onnasoft.us",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "proxy",
+    "storage",
+    "webRequest",
+    "webRequestBlocking"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_title": "Veilgate"
+  },
+  "options_ui": {
+    "page": "popup.html",
+    "open_in_tab": true
+  }
+}

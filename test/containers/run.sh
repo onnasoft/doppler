@@ -42,11 +42,13 @@ A=doppler-e2e-a
 B=doppler-e2e-b
 C=doppler-e2e-browser
 F=doppler-e2e-browser-fresh
+FF=doppler-e2e-firefox
+FFF=doppler-e2e-firefox-fresh
 tmp=$(mktemp -d)
 fails=0
 
 cleanup() {
-  for n in $M $A $B $C $F; do docker rm -f "$n" >/dev/null 2>&1 || true; done
+  for n in $M $A $B $C $F $FF $FFF; do docker rm -f "$n" >/dev/null 2>&1 || true; done
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -332,6 +334,33 @@ docker cp "$tmp/b-ca.crt" "$F:/tmp/b-ca.crt"
 docker exec $F sh -c 'mkdir -p $HOME/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password && certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n doppler -i /tmp/b-ca.crt'
 fresh_port=$(browser_start $F)
 if cdp_check "$fresh_port" 1; then pass "9c extension, fresh browser: a wrong password is refused"; else fail "9c extension, fresh browser: a wrong password is refused"; fi
+
+# Firefox: the extension in Firefox ESR, driven through Marionette inside the
+# container. FF runs the login, ACL and disconnect checks; FFF is a fresh
+# profile that only has the wrong password.
+python3 - "$repo/extension/firefox" "$tmp/ext.xpi" <<'PYEOF'
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    for f in sorted(os.listdir(src)):
+        z.write(os.path.join(src, f), f)
+PYEOF
+ca_b64=$(openssl x509 -in "$tmp/b-ca.crt" -outform DER | base64 -w0)
+
+ff_run() { # NAME ONLYBAD: starts Firefox in NAME and runs the driver; returns its status
+  docker run -d --name "$1" --network "$net" --entrypoint sleep "$image" infinity >/dev/null
+  docker exec "$1" mkdir -p /tmp/ff
+  docker cp "$tmp/ext.xpi" "$1:/tmp/ff/ext.xpi"
+  docker cp "$here/firefox/mt.py" "$1:/tmp/ff/mt.py"
+  docker cp "$here/firefox/firefox-check.py" "$1:/tmp/ff/firefox-check.py"
+  docker exec -d "$1" sh -c 'mkdir -p /tmp/ffprof && exec firefox-esr --headless --no-remote --profile /tmp/ffprof --marionette -remote-allow-system-access about:blank'
+  for i in $(seq 60); do docker exec "$1" python3 -c "import socket; socket.create_connection(('127.0.0.1', 2828), 1)" 2>/dev/null && break; sleep 1; done
+  docker exec -e PAC="https://$B:5443/proxy.pac" -e USER=tester -e PASS="$pw" -e BADPASS=wrong-password \
+    -e GOOD="http://$M:8000/index.html" -e OTHER=http://other.test/ -e MARKER="doppler load target" \
+    -e CA_B64="$ca_b64" -e ONLYBAD="$2" "$1" timeout 300 python3 /tmp/ff/firefox-check.py
+}
+if ff_run $FF ""; then pass "10a extension in Firefox: login, ACL and disconnect checks pass"; else fail "10a extension in Firefox: login, ACL and disconnect checks pass"; fi
+if ff_run $FFF 1; then pass "10b extension in fresh Firefox: a wrong password is refused"; else fail "10b extension in fresh Firefox: a wrong password is refused"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi
