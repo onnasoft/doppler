@@ -566,7 +566,17 @@ sync:
   ca_file: "/etc/doppler/master-ca.crt"   # only when the master uses a private CA
 ```
 
-`scripts/set-replica.sh CONFIG` writes that block from the `DOPPLER_MASTER_*` and `DOPPLER_SYNC_TOKEN` variables. It replaces an existing `sync` block, and refuses to edit one that has `sync.replicas`, because that block belongs to a master.
+`scripts/set-replica.sh CONFIG` writes that block from the `DOPPLER_MASTER_*` and `DOPPLER_SYNC_TOKEN` variables. It replaces the settings of an existing replica block and keeps its `sync.replicas` list. It refuses a block that has `sync.replicas` but no `sources`, because that block belongs to a master.
+
+To make a replica serve copies to another replica, give the script the other replica's name and the SHA-256 of its token (the `token` command prints both). This needs no master settings, and it does not disturb the rest of the block:
+
+```sh
+DOPPLER_SERVE_NAME=replica-b \
+DOPPLER_SERVE_TOKEN_SHA256=<64 hex characters> \
+  sh scripts/set-replica.sh /etc/doppler/config.yml
+```
+
+The installer takes the same two variables. Running it with them adds the entry; running it again with new master settings keeps the entries.
 
 ### Publishing a configuration
 
@@ -656,7 +666,7 @@ Done, and checked in systemd containers unless noted:
 Not done:
 
 - [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations. Install new replicas with the current key (see [Install as a replica](#install-as-a-replica))
-- [ ] Installer does not add `sync.replicas`, so a replica that serves copies must be set up by hand
+- [x] Replicas that serve copies can be added with the installer or `set-replica.sh` (`DOPPLER_SERVE_NAME`, `DOPPLER_SERVE_TOKEN_SHA256`); reinstalling keeps them. Tested: a served replica added and then the replica reinstalled, and the downstream replica still received version 16 through it
 - [ ] Installer does not issue a certificate for the names replicas use; `gen-certs.sh` only covers `localhost` and `127.0.0.1`
 - [ ] Installations made before the `ca.crt` change need `gen-certs.sh` run again
 - [ ] Metrics are off by default (`metrics_addr` must be set)

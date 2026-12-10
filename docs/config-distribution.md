@@ -54,7 +54,7 @@ Su configuración local (`config.yml`) contiene:
 - `sync.ca_file`: certificado de la CA que firma el TLS de la fuente. Si se define, reemplaza los certificados del sistema para las fuentes.
 - `sync.poll_seconds`: intervalo de sondeo para fuentes sin flujo, de 1 a 3600 s. Por defecto 60.
 - `sync.state_file`: archivo con la última instantánea aceptada. Por defecto `/var/lib/doppler/snapshot.json`.
-- `sync.replicas`: opcional. Las réplicas que pueden copiar la instantánea de esta instancia.
+- `sync.replicas`: opcional. Las réplicas que pueden copiar la instantánea de esta instancia. Se añaden con `scripts/set-replica.sh` o el instalador, con `DOPPLER_SERVE_NAME` y `DOPPLER_SERVE_TOKEN_SHA256`; reinstalar la réplica conserva la lista.
 - Los valores propios de la instancia: `addr`, `tls_addr`, `tls_cert`, `tls_key`, `public_host`, `pac_port`, `metrics_addr`.
 
 Una réplica con `sync.sources` nunca usa el ACL ni los usuarios del archivo local para el tráfico. Solo usa los de la instantánea.

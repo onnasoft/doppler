@@ -148,3 +148,112 @@ func TestIsIdempotent(t *testing.T) {
 		t.Fatalf("second run changed the file:\n%s", read(t, p))
 	}
 }
+
+const testHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func serveEnv(name, hash string) map[string]string {
+	return map[string]string{"DOPPLER_SERVE_NAME": name, "DOPPLER_SERVE_TOKEN_SHA256": hash}
+}
+
+func TestServedReplicaIsAddedToAReplica(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	if out, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := runSetReplica(t, p, serveEnv("replica-b", testHash)); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	body := read(t, p)
+	for _, want := range []string{
+		"  sources:\n    - \"" + testURL + "\"",
+		"  token: \"" + testToken + "\"",
+		"  replicas:\n    replica-b: \"" + testHash + "\"",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in:\n%s", want, body)
+		}
+	}
+	if strings.Count(body, "sync:") != 1 {
+		t.Fatalf("sync block duplicated:\n%s", body)
+	}
+}
+
+func TestServedReplicasAccumulateAndReplaceByName(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	if _, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Repeat("1", 64)
+	for _, env := range []map[string]string{
+		serveEnv("replica-b", testHash),
+		serveEnv("replica-c", other),
+		serveEnv("replica-b", other), // same name: the entry is replaced
+	} {
+		if out, err := runSetReplica(t, p, env); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	body := read(t, p)
+	if strings.Count(body, "replica-b:") != 1 || !strings.Contains(body, "replica-b: \""+other+"\"") {
+		t.Fatalf("replica-b not replaced once:\n%s", body)
+	}
+	if !strings.Contains(body, "replica-c: \""+other+"\"") {
+		t.Fatalf("replica-c lost:\n%s", body)
+	}
+}
+
+func TestReinstallingReplicaKeepsServedReplicas(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	if _, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSetReplica(t, p, serveEnv("replica-b", testHash)); err != nil {
+		t.Fatal(err)
+	}
+	// Running the installer again with new master settings must not drop the
+	// replicas this instance serves.
+	env := validEnv()
+	env["DOPPLER_MASTER_URL"] = "https://other.example.com:5443/config"
+	if out, err := runSetReplica(t, p, env); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	body := read(t, p)
+	if !strings.Contains(body, "replica-b: \""+testHash+"\"") {
+		t.Fatalf("served replica dropped on reinstall:\n%s", body)
+	}
+	if !strings.Contains(body, "other.example.com") {
+		t.Fatalf("master settings not updated:\n%s", body)
+	}
+}
+
+func TestServeNeedsAReplicaConfiguration(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	out, err := runSetReplica(t, p, serveEnv("replica-b", testHash))
+	if err == nil || !strings.Contains(out, "not a replica yet") {
+		t.Fatalf("served replica added to a plain config: %v %s", err, out)
+	}
+	if read(t, p) != "addr: \":5000\"\n" {
+		t.Fatal("file changed although it was refused")
+	}
+}
+
+func TestServeRejectsBadValues(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	if _, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatal(err)
+	}
+	before := read(t, p)
+	for name, env := range map[string]map[string]string{
+		"hash too short":   serveEnv("replica-b", "abc"),
+		"hash upper case":  serveEnv("replica-b", strings.ToUpper(testHash)),
+		"name with quotes": serveEnv("b\"x", testHash),
+		"name empty":       serveEnv("", testHash),
+	} {
+		if out, err := runSetReplica(t, p, env); err == nil {
+			t.Fatalf("%s accepted: %s", name, out)
+		}
+	}
+	if read(t, p) != before {
+		t.Fatal("file changed on a rejected value")
+	}
+}

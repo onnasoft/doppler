@@ -30,6 +30,10 @@
 #   DOPPLER_MASTER_CA          the master's CA certificate, copied to
 #                              /etc/doppler/master-ca.crt when the master uses a
 #                              private CA (optional)
+#   DOPPLER_SERVE_NAME         a replica this instance serves copies to; adds it
+#   DOPPLER_SERVE_TOKEN_SHA256 to sync.replicas (SHA-256 of that replica's token,
+#                              64 hex characters). Needs an existing replica
+#                              configuration, or DOPPLER_MASTER_URL in the same run
 #
 # /etc/doppler (config, certificates, proxy.pac) is kept on reinstall. Run the
 # installer again without the DOPPLER_MASTER_* variables to keep the replica
@@ -129,22 +133,28 @@ fi
 # Replica mode: the sync block of the config points at the master. Settings are
 # checked by set-replica.sh before anything in the config changes.
 replica=0
-if [ -n "${DOPPLER_MASTER_URL:-}" ]; then
+if [ -n "${DOPPLER_MASTER_URL:-}" ] || [ -n "${DOPPLER_SERVE_NAME:-}" ]; then
   replica=1
   [ -f "$stage/scripts/set-replica.sh" ] ||
     fail "this release does not include scripts/set-replica.sh; use a newer release for replicas"
-  [ -n "${DOPPLER_MASTER_PUBLIC_KEY:-}" ] || fail "DOPPLER_MASTER_PUBLIC_KEY is required with DOPPLER_MASTER_URL"
-  [ -n "${DOPPLER_SYNC_TOKEN:-}" ] || fail "DOPPLER_SYNC_TOKEN is required with DOPPLER_MASTER_URL"
-  if [ -n "${DOPPLER_MASTER_CA:-}" ]; then
-    [ -f "$DOPPLER_MASTER_CA" ] || fail "DOPPLER_MASTER_CA: no such file: $DOPPLER_MASTER_CA"
-    install -m 0644 "$DOPPLER_MASTER_CA" "$conf_dir/master-ca.crt"
-    DOPPLER_MASTER_CA=$conf_dir/master-ca.crt
-    export DOPPLER_MASTER_CA
+  if [ -n "${DOPPLER_MASTER_URL:-}" ]; then
+    [ -n "${DOPPLER_MASTER_PUBLIC_KEY:-}" ] || fail "DOPPLER_MASTER_PUBLIC_KEY is required with DOPPLER_MASTER_URL"
+    [ -n "${DOPPLER_SYNC_TOKEN:-}" ] || fail "DOPPLER_SYNC_TOKEN is required with DOPPLER_MASTER_URL"
+    if [ -n "${DOPPLER_MASTER_CA:-}" ]; then
+      [ -f "$DOPPLER_MASTER_CA" ] || fail "DOPPLER_MASTER_CA: no such file: $DOPPLER_MASTER_CA"
+      install -m 0644 "$DOPPLER_MASTER_CA" "$conf_dir/master-ca.crt"
+      DOPPLER_MASTER_CA=$conf_dir/master-ca.crt
+      export DOPPLER_MASTER_CA
+    fi
+    echo "Configuring replica of $DOPPLER_MASTER_URL..."
+  else
+    echo "Adding served replica $DOPPLER_SERVE_NAME..."
   fi
-  echo "Configuring replica of $DOPPLER_MASTER_URL..."
-  DOPPLER_MASTER_URL=$DOPPLER_MASTER_URL \
-    DOPPLER_MASTER_PUBLIC_KEY=$DOPPLER_MASTER_PUBLIC_KEY \
-    DOPPLER_SYNC_TOKEN=$DOPPLER_SYNC_TOKEN \
+  DOPPLER_MASTER_URL=${DOPPLER_MASTER_URL:-} \
+    DOPPLER_MASTER_PUBLIC_KEY=${DOPPLER_MASTER_PUBLIC_KEY:-} \
+    DOPPLER_SYNC_TOKEN=${DOPPLER_SYNC_TOKEN:-} \
+    DOPPLER_SERVE_NAME=${DOPPLER_SERVE_NAME:-} \
+    DOPPLER_SERVE_TOKEN_SHA256=${DOPPLER_SERVE_TOKEN_SHA256:-} \
     sh "$stage/scripts/set-replica.sh" "$conf_dir/config.yml"
 fi
 
@@ -193,5 +203,5 @@ systemctl --no-pager status "$app" || true
 echo
 echo "$app is installed. Proxy PAC: https://<host>:5443/proxy.pac"
 if [ "$replica" -eq 1 ]; then
-  echo "Replica of $DOPPLER_MASTER_URL. Check it with: journalctl -u $app -n 20"
+  echo "Replica settings are in $conf_dir/config.yml. Check it with: journalctl -u $app -n 20"
 fi
