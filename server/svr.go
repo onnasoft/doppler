@@ -21,6 +21,7 @@ func Configure() (*http.Server, *http.Server) {
 	r.Use(middleware.Cors)
 	r.HandleFunc("/proxy.pac", servePAC).Methods("GET")
 	r.HandleFunc("/config", replica.ServeSnapshot).Methods("GET")
+	r.HandleFunc("/config/stream", replica.ServeStream).Methods("GET")
 
 	conf, _ := config.GetConfig()
 	h := handler.ProxyHandler(r)

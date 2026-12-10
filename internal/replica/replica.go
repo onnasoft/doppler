@@ -3,6 +3,10 @@
 // its signature is valid for the pinned master key, its version is newer than
 // the accepted one, and its configuration is valid.
 //
+// Changes arrive over a stream (GET .../stream, Server-Sent Events) when the
+// source offers one. Otherwise the replica polls. Every wait is at most one
+// hour.
+//
 // If every source fails, the instance keeps running with the configuration it
 // has. Before any snapshot is accepted, it denies all traffic (see config).
 package replica
@@ -20,9 +24,16 @@ import (
 	"github.com/onnasoft/doppler/internal/snapshot"
 )
 
-// minBackoff is the first retry delay after a failed round. It doubles up to
-// the poll interval.
-const minBackoff = time.Second
+const (
+	// minBackoff is the first retry delay after a failed attempt. It doubles up
+	// to maxInterval.
+	minBackoff = time.Second
+	// maxInterval caps every wait: the reconnection backoff and the poll interval.
+	maxInterval = time.Hour
+	// healthyStream is how long a stream must stay connected before its end
+	// resets the backoff, even if it delivered no change.
+	healthyStream = time.Minute
+)
 
 // Syncer pulls snapshots from its sources and activates the newest valid one.
 type Syncer struct {
@@ -37,8 +48,9 @@ type Syncer struct {
 }
 
 // New returns a Syncer for the sync settings in c. The public key must be valid;
-// config.Validate checks that before a replica starts. client should have a
-// timeout. logf receives progress and errors; nil discards them.
+// config.Validate checks that before a replica starts. client may be nil, in
+// which case a client with requestTimeout is used. logf receives progress and
+// errors; nil discards them.
 func New(c config.Sync, client *http.Client, logf func(string, ...any)) (*Syncer, error) {
 	pub, err := snapshot.ParsePublicKey(c.PublicKey)
 	if err != nil {
@@ -47,11 +59,14 @@ func New(c config.Sync, client *http.Client, logf func(string, ...any)) (*Syncer
 	if len(c.Sources) == 0 {
 		return nil, errors.New("sync.sources is empty")
 	}
-	if c.PollSeconds < 1 {
-		return nil, errors.New("sync.poll_seconds must be at least 1")
+	if c.PollSeconds < 1 || time.Duration(c.PollSeconds)*time.Second > maxInterval {
+		return nil, fmt.Errorf("sync.poll_seconds must be between 1 and %d", int(maxInterval/time.Second))
 	}
 	if c.StateFile == "" {
 		return nil, errors.New("sync.state_file is required")
+	}
+	if client == nil {
+		client = &http.Client{Timeout: requestTimeout}
 	}
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -85,15 +100,9 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 			continue
 		}
 
-		// Read the current snapshot before AcceptWith, which holds the tracker's
-		// lock while it runs the activation below.
-		prev, hadPrev := s.tracker.Current()
-		err = s.tracker.AcceptWith(snap, func(next snapshot.Snapshot) error {
-			return s.activate(next, prev, hadPrev)
-		})
+		err = s.acceptFrom(src, snap)
 		switch {
 		case err == nil:
-			s.logf("sync: applied version %d from %s", snap.Version, src)
 			return true, nil
 		case errors.Is(err, snapshot.ErrNotNewer):
 			upToDate = true
@@ -106,6 +115,23 @@ func (s *Syncer) Once(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("no source gave a usable snapshot: %s", strings.Join(problems, "; "))
+}
+
+// acceptFrom verifies snap, activates it and saves it. It returns nil when the
+// snapshot became the running one, and snapshot.ErrNotNewer when the accepted
+// version is already this one or newer.
+func (s *Syncer) acceptFrom(src string, snap snapshot.Snapshot) error {
+	// Read the current snapshot before AcceptWith, which holds the tracker's
+	// lock while it runs the activation.
+	prev, hadPrev := s.tracker.Current()
+	err := s.tracker.AcceptWith(snap, func(next snapshot.Snapshot) error {
+		return s.activate(next, prev, hadPrev)
+	})
+	if err != nil {
+		return err
+	}
+	s.logf("sync: applied version %d from %s", snap.Version, src)
+	return nil
 }
 
 // activate makes next the running configuration and saves it. If the save
@@ -166,35 +192,57 @@ func (s *Syncer) Restore() error {
 	return nil
 }
 
-// Run synchronizes until ctx is done. The first attempt is immediate. After a
-// success it waits the poll interval. After a failure it waits, doubling the
-// delay from minBackoff up to the poll interval.
+// Run keeps the replica synchronized until ctx is done.
+//
+// Each round it catches up with a poll, then follows a stream from the first
+// source that offers one. When the stream ends it reconnects after a wait that
+// starts at one second and doubles up to one hour. A source that offers no
+// stream is polled every poll interval instead.
 func (s *Syncer) Run(ctx context.Context) {
-	wait := time.Duration(0)
 	backoff := minBackoff
 	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := s.Once(ctx); err != nil && ctx.Err() == nil {
+			s.logf("sync: %v", err)
+		}
+
+		healthy, err := s.follow(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+
+		var wait time.Duration
+		switch {
+		case errors.Is(err, errNoStream):
+			wait = s.poll
+			backoff = minBackoff
+		case healthy:
+			// The stream was up for a while or delivered changes: reconnect soon.
+			wait = minBackoff
+			backoff = minBackoff
+		default:
+			wait = backoff
+			s.logf("sync: stream unavailable (%v); retrying in %s", err, wait)
+			backoff = nextBackoff(backoff)
+		}
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
 		}
-
-		_, err := s.Once(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			wait = backoff
-			s.logf("sync: %v; retrying in %s", err, wait)
-			backoff *= 2
-			if backoff > s.poll {
-				backoff = s.poll
-			}
-			continue
-		}
-		backoff = minBackoff
-		wait = s.poll
 	}
+}
+
+// nextBackoff doubles d and caps the result at maxInterval.
+func nextBackoff(d time.Duration) time.Duration {
+	d *= 2
+	if d > maxInterval {
+		return maxInterval
+	}
+	return d
 }
 
 // Current returns the last accepted snapshot. The second result is false if

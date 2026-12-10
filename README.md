@@ -490,14 +490,14 @@ A master instance holds the shared configuration. Replica instances download it,
 - [x] Signed configuration snapshots (Ed25519): signing and verification in `internal/snapshot`, key generation and signing with `cmd/snapshot`.
 - [x] Replicas pin the master's public key and verify every snapshot they download. The running service fetches from `sync.sources` at startup and every `sync.poll_seconds`, verifies each snapshot, and activates it only if it is newer and valid. The master serves `GET /config` over TLS to replicas that present a token listed in `sync.replicas`. Replicas trust the master through `sync.ca_file`, which takes the CA certificate `ca.crt` that `scripts/gen-certs.sh` writes next to `tls.crt`. The server certificate stays `CA:FALSE`, so clients that trust it directly keep working. The CA key is deleted after signing. Installations made before this change have no `ca.crt`; run `gen-certs.sh` again to get one (this replaces `tls.crt`, so clients that trust the old certificate must be updated).
 - [x] Monotonic version numbers: a replica never accepts an older version. Enforced by `snapshot.Tracker`, which also rejects equal versions and invalid signatures without changing the accepted snapshot. The running service does not use it yet.
-- [ ] Shared and local settings separated; listener addresses, certificates and `public_host` stay local.
-- [ ] Persistent connection (Server-Sent Events over HTTPS) for real-time changes, with reconnection and backoff.
-- [ ] Polling fallback when the stream is unavailable.
+- [x] Shared and local settings separated; listener addresses, certificates and `public_host` stay local.
+- [x] Persistent connection (Server-Sent Events over HTTPS, `GET /config/stream`) for real-time changes, with reconnection and backoff. Every wait is capped at one hour.
+- [x] Polling fallback when the stream is unavailable: sources without a stream are polled every `sync.poll_seconds` (1 to 3600).
 - [x] Replicas serve their last accepted snapshot on `GET /config`, to replicas listed in their `sync.replicas`, so other replicas can copy it. A replica serves nothing until it has accepted a snapshot.
 - [x] Last accepted snapshot saved to disk (`sync.state_file`, default `/var/lib/doppler/snapshot.json`); restarts work without the master, and a restarted replica refuses anything older than the saved version. A saved file that fails verification is not used.
 - [x] Cold start without a snapshot: deny all until synchronized.
 - [ ] Key rotation through the signed channel (`key_next`).
-- [ ] Per-replica tokens for the stream; read-only access to the shared configuration.
+- [x] Per-replica tokens for the stream: the same tokens and TLS-only rule as `GET /config`. Read-only: replicas can only read.
 - [ ] Metrics: config version, age of the last sync, sync errors by reason.
 
 ## Future Improvements

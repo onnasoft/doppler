@@ -104,8 +104,8 @@ func Validate(c Config) []string {
 		if _, err := snapshot.ParsePublicKey(c.Sync.PublicKey); err != nil {
 			add("sync.public_key: %v", err)
 		}
-		if c.Sync.PollSeconds < 1 {
-			add("sync.poll_seconds: must be at least 1 (got %d)", c.Sync.PollSeconds)
+		if c.Sync.PollSeconds < 1 || c.Sync.PollSeconds > 3600 {
+			add("sync.poll_seconds: must be between 1 and 3600 (got %d)", c.Sync.PollSeconds)
 		}
 		if c.Sync.CAFile != "" {
 			data, err := os.ReadFile(c.Sync.CAFile)
