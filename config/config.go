@@ -180,6 +180,13 @@ func GetConfig() (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	if isReplica(c) {
+		// A replica never runs the file's own shared settings: until a snapshot
+		// is accepted, it denies everything.
+		if c, err = denyAll(c); err != nil {
+			return c, err
+		}
+	}
 	current.Store(&c)
 	return c, nil
 }
