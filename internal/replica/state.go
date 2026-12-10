@@ -1,7 +1,7 @@
 package replica
 
 import (
-	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,11 +10,27 @@ import (
 	"github.com/onnasoft/doppler/internal/snapshot"
 )
 
-// saveState writes the accepted snapshot to path atomically: the data goes to a
-// temporary file in the same directory, is synced, and then renamed over path.
-// A crash leaves either the old file or the new one, never a partial file.
-func saveState(path string, s snapshot.Snapshot) error {
-	data, err := s.Encode()
+// stateFile is what the replica keeps on disk:
+//
+//   - Rotations: the snapshots accepted before the current one that announced a
+//     new key (key_next), in order. Each was signed by the key before it.
+//   - Snapshot: the last accepted snapshot.
+//
+// Keys are not stored. On restart the replica starts from the key in its
+// configuration and accepts each rotation in turn, so the key in use is always
+// one that the pinned master key signed for. A state file that does not follow
+// that chain is not used.
+type stateFile struct {
+	Rotations []snapshot.Snapshot `json:"rotations,omitempty"`
+	Snapshot  snapshot.Snapshot   `json:"snapshot"`
+}
+
+// saveState writes the accepted snapshot and its rotation chain to path
+// atomically: the data goes to a temporary file in the same directory, is
+// synced, and then renamed over path. A crash leaves either the old file or the
+// new one, never a partial file.
+func saveState(path string, s snapshot.Snapshot, rotations []snapshot.Snapshot) error {
+	data, err := json.MarshalIndent(stateFile{Rotations: rotations, Snapshot: s}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -50,23 +66,29 @@ func saveState(path string, s snapshot.Snapshot) error {
 	return nil
 }
 
-// loadState reads the snapshot saved at path and verifies it with pub. It
-// returns false and no error when there is no saved snapshot. A file that exists
-// but is not a valid snapshot for pub is an error: it is not used.
-func loadState(path string, pub ed25519.PublicKey) (snapshot.Snapshot, bool, error) {
+// loadState reads the state saved at path. It returns the rotation chain and the
+// snapshot. It returns false and no error when there is no saved state. A file
+// that exists but is not a valid state is an error: it is not used. Verification
+// against the key chain happens in Restore.
+func loadState(path string) ([]snapshot.Snapshot, snapshot.Snapshot, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return snapshot.Snapshot{}, false, nil
+		return nil, snapshot.Snapshot{}, false, nil
 	}
 	if err != nil {
-		return snapshot.Snapshot{}, false, err
+		return nil, snapshot.Snapshot{}, false, err
 	}
-	s, err := snapshot.Decode(data)
-	if err != nil {
-		return snapshot.Snapshot{}, false, fmt.Errorf("saved snapshot %s: %w", path, err)
+	var f stateFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, snapshot.Snapshot{}, false, fmt.Errorf("saved snapshot %s: %w", path, err)
 	}
-	if err := s.Verify(pub); err != nil {
-		return snapshot.Snapshot{}, false, fmt.Errorf("saved snapshot %s: %w", path, err)
+	if f.Snapshot.Signature == "" {
+		// A file written before rotations existed holds the snapshot itself.
+		s, err := snapshot.Decode(data)
+		if err != nil {
+			return nil, snapshot.Snapshot{}, false, fmt.Errorf("saved snapshot %s: %w", path, err)
+		}
+		return nil, s, true, nil
 	}
-	return s, true, nil
+	return f.Rotations, f.Snapshot, true, nil
 }

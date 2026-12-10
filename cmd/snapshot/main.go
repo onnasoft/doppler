@@ -3,6 +3,7 @@
 //
 //	go run ./cmd/snapshot keygen -dir /etc/doppler/master
 //	go run ./cmd/snapshot sign -key /etc/doppler/master/master.key -config config.yml -version 42 -out snapshot.json
+//	go run ./cmd/snapshot sign -key old/master.key -next new/master.pub -config config.yml -version 43 -out snapshot.json   (key rotation)
 //	go run ./cmd/snapshot verify -pub /etc/doppler/master/master.pub -in snapshot.json
 //	go run ./cmd/snapshot token -name replica-a
 //
@@ -49,7 +50,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: snapshot keygen -dir DIR | sign -key FILE -config FILE -version N [-out FILE] | verify -pub FILE -in FILE | token -name NAME")
+	fmt.Fprintln(os.Stderr, "usage: snapshot keygen -dir DIR | sign -key FILE -config FILE -version N [-next PUBFILE] [-out FILE] | verify -pub FILE -in FILE | token -name NAME")
 	os.Exit(2)
 }
 
@@ -93,6 +94,7 @@ func sign(args []string) error {
 	configFile := fs.String("config", "", "shared configuration file")
 	version := fs.Uint64("version", 0, "snapshot version; must be higher than the previous one")
 	out := fs.String("out", "", "output file (default: stdout)")
+	next := fs.String("next", "", "public key file of the new master key; signs a key rotation with -key")
 	fs.Parse(args)
 	if *keyFile == "" || *configFile == "" || *version == 0 {
 		return errors.New("-key, -config and -version (greater than 0) are required")
@@ -111,7 +113,23 @@ func sign(args []string) error {
 		return err
 	}
 
-	s, err := snapshot.Sign(priv, *version, time.Now(), string(config))
+	var s snapshot.Snapshot
+	if *next == "" {
+		s, err = snapshot.Sign(priv, *version, time.Now(), string(config))
+	} else {
+		// The rotation is signed with the current key and names the next one.
+		// Replicas switch to the next key from the following snapshot on, so
+		// sign later snapshots with the new key only after replicas have synced.
+		nextText, rerr := os.ReadFile(*next)
+		if rerr != nil {
+			return rerr
+		}
+		nextKey, rerr := snapshot.ParsePublicKey(string(nextText))
+		if rerr != nil {
+			return rerr
+		}
+		s, err = snapshot.SignRotation(priv, nextKey, *version, time.Now(), string(config))
+	}
 	if err != nil {
 		return err
 	}

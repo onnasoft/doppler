@@ -3,6 +3,7 @@ package snapshot
 import (
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -15,11 +16,13 @@ var ErrNotNewer = errors.New("snapshot is not newer than the accepted version")
 // for accepting a snapshot: the signature must be valid for the pinned key, and
 // the version must be higher than the accepted one.
 //
+// When an accepted snapshot carries key_next, the Tracker pins the new key for
+// the snapshots that follow.
+//
 // A Tracker is safe for concurrent use.
 type Tracker struct {
-	pub ed25519.PublicKey
-
 	mu      sync.Mutex
+	pub     ed25519.PublicKey
 	current Snapshot
 	has     bool
 }
@@ -41,17 +44,24 @@ func (t *Tracker) Accept(s Snapshot) error {
 // configuration in apply, so the accepted version and the running configuration
 // always match. apply may be nil.
 func (t *Tracker) AcceptWith(s Snapshot, apply func(Snapshot) error) error {
-	if err := s.Verify(t.pub); err != nil {
-		return err
-	}
 	if s.Version == 0 {
 		return errors.New("snapshot version must be at least 1")
 	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if err := s.Verify(t.pub); err != nil {
+		return err
+	}
 	if t.has && s.Version <= t.current.Version {
 		return ErrNotNewer
+	}
+	next, err := s.NextKey()
+	if err != nil {
+		return fmt.Errorf("key_next: %w", err)
+	}
+	if next != nil && ed25519.PublicKey(next).Equal(t.pub) {
+		return errors.New("key_next is the current key")
 	}
 	if apply != nil {
 		if err := apply(s); err != nil {
@@ -60,7 +70,17 @@ func (t *Tracker) AcceptWith(s Snapshot, apply func(Snapshot) error) error {
 	}
 	t.current = s
 	t.has = true
+	if next != nil {
+		t.pub = next
+	}
 	return nil
+}
+
+// Key returns the public key that the next snapshot must be signed with.
+func (t *Tracker) Key() ed25519.PublicKey {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append(ed25519.PublicKey(nil), t.pub...)
 }
 
 // Current returns the accepted snapshot. The second result is false if none has

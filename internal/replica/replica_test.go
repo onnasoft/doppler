@@ -35,6 +35,16 @@ func newMaster(t *testing.T) masterKeys {
 	return masterKeys{pubText: pubText, priv: priv}
 }
 
+// public returns the public key matching the master's private key.
+func (m masterKeys) public(t *testing.T) ed25519.PublicKey {
+	t.Helper()
+	pub, err := snapshot.ParsePublicKey(m.pubText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}
+
 func (m masterKeys) snapshot(t *testing.T, version uint64, doc string) []byte {
 	t.Helper()
 	s, err := snapshot.Sign(m.priv, version, time.Now(), doc)

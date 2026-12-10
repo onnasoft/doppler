@@ -7,6 +7,11 @@
 //
 // The signature covers the version, the issue time and a SHA-256 digest of the
 // configuration text. Any change to one of them invalidates the signature.
+//
+// Key rotation: a snapshot may name the master's next public key in key_next.
+// It is signed with the current key, so a replica that accepts it moves to the
+// new key from the next snapshot on. Snapshots without key_next keep the
+// original signed bytes, so they do not change.
 package snapshot
 
 import (
@@ -22,8 +27,13 @@ import (
 	"time"
 )
 
-// domain separates these signatures from any other use of the same key.
-const domain = "doppler-config-snapshot-v1"
+// domain separates these signatures from any other use of the same key. domainNext
+// is used when the snapshot carries key_next; it binds the new key to the
+// signature.
+const (
+	domain     = "doppler-config-snapshot-v1"
+	domainNext = "doppler-config-snapshot-v2"
+)
 
 // ErrInvalidSignature means the snapshot was not signed by the expected key, or
 // it was changed after signing.
@@ -32,35 +42,71 @@ var ErrInvalidSignature = errors.New("invalid snapshot signature")
 // Snapshot is a signed copy of the shared configuration as it is sent over the
 // wire and stored on disk.
 type Snapshot struct {
-	Version   uint64    `json:"version"`
-	IssuedAt  time.Time `json:"issued_at"`
-	Config    string    `json:"config"`
-	Signature string    `json:"signature"`
+	Version  uint64    `json:"version"`
+	IssuedAt time.Time `json:"issued_at"`
+	Config   string    `json:"config"`
+	// KeyNext is the base64 public key that replicas switch to after this
+	// snapshot. Empty when the key does not change.
+	KeyNext   string `json:"key_next,omitempty"`
+	Signature string `json:"signature"`
 }
 
 // message is the byte string that is signed.
-func message(version uint64, issuedAt time.Time, config string) []byte {
+func message(version uint64, issuedAt time.Time, config, keyNext string) []byte {
 	digest := sha256.Sum256([]byte(config))
-	return []byte(fmt.Sprintf("%s\n%d\n%s\n%s",
-		domain,
+	if keyNext == "" {
+		return []byte(fmt.Sprintf("%s\n%d\n%s\n%s",
+			domain,
+			version,
+			issuedAt.UTC().Format(time.RFC3339Nano),
+			hex.EncodeToString(digest[:]),
+		))
+	}
+	return []byte(fmt.Sprintf("%s\n%d\n%s\n%s\n%s",
+		domainNext,
 		version,
 		issuedAt.UTC().Format(time.RFC3339Nano),
 		hex.EncodeToString(digest[:]),
+		keyNext,
 	))
 }
 
 // Sign creates a snapshot of config with the given version, signed with key.
 func Sign(key ed25519.PrivateKey, version uint64, issuedAt time.Time, config string) (Snapshot, error) {
+	return sign(key, version, issuedAt, config, "")
+}
+
+// SignRotation is Sign for a snapshot that announces next as the master's new
+// public key. The signature is made with key, the current key. Replicas switch to
+// next from the following snapshot on.
+func SignRotation(key ed25519.PrivateKey, next ed25519.PublicKey, version uint64, issuedAt time.Time, config string) (Snapshot, error) {
+	if len(next) != ed25519.PublicKeySize {
+		return Snapshot{}, errors.New("invalid next public key size")
+	}
+	return sign(key, version, issuedAt, config, base64.StdEncoding.EncodeToString(next))
+}
+
+func sign(key ed25519.PrivateKey, version uint64, issuedAt time.Time, config, keyNext string) (Snapshot, error) {
 	if len(key) != ed25519.PrivateKeySize {
 		return Snapshot{}, errors.New("invalid private key size")
 	}
-	sig := ed25519.Sign(key, message(version, issuedAt, config))
+	sig := ed25519.Sign(key, message(version, issuedAt, config, keyNext))
 	return Snapshot{
 		Version:   version,
 		IssuedAt:  issuedAt.UTC(),
 		Config:    config,
+		KeyNext:   keyNext,
 		Signature: base64.StdEncoding.EncodeToString(sig),
 	}, nil
+}
+
+// NextKey returns the key announced by key_next, or nil if the snapshot does not
+// rotate the key. It returns an error if key_next is not a valid public key.
+func (s Snapshot) NextKey() (ed25519.PublicKey, error) {
+	if s.KeyNext == "" {
+		return nil, nil
+	}
+	return ParsePublicKey(s.KeyNext)
 }
 
 // Verify reports whether the snapshot was signed by the private key matching pub
@@ -73,7 +119,7 @@ func (s Snapshot) Verify(pub ed25519.PublicKey) error {
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return ErrInvalidSignature
 	}
-	if !ed25519.Verify(pub, message(s.Version, s.IssuedAt, s.Config), sig) {
+	if !ed25519.Verify(pub, message(s.Version, s.IssuedAt, s.Config, s.KeyNext), sig) {
 		return ErrInvalidSignature
 	}
 	return nil

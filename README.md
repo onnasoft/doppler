@@ -496,9 +496,25 @@ A master instance holds the shared configuration. Replica instances download it,
 - [x] Replicas serve their last accepted snapshot on `GET /config`, to replicas listed in their `sync.replicas`, so other replicas can copy it. A replica serves nothing until it has accepted a snapshot.
 - [x] Last accepted snapshot saved to disk (`sync.state_file`, default `/var/lib/doppler/snapshot.json`); restarts work without the master, and a restarted replica refuses anything older than the saved version. A saved file that fails verification is not used.
 - [x] Cold start without a snapshot: deny all until synchronized.
-- [ ] Key rotation through the signed channel (`key_next`).
+- [x] Key rotation through the signed channel (`key_next`). The rotation snapshot is signed with the current key and names the next one; replicas switch from the following snapshot on. Procedure below.
 - [x] Per-replica tokens for the stream: the same tokens and TLS-only rule as `GET /config`. Read-only: replicas can only read.
 - [ ] Metrics: config version, age of the last sync, sync errors by reason.
+
+### Rotating the master key
+
+```sh
+# 1. New key pair, kept on the master only
+go run ./cmd/snapshot keygen -dir /etc/doppler/master-new
+
+# 2. Rotation snapshot: signed with the current key, announces the new one
+go run ./cmd/snapshot sign -key /etc/doppler/master/master.key \
+  -next /etc/doppler/master-new/master.pub -config config.yml -version N+1 -out snapshot.json
+
+# 3. Once replicas have synced, sign every later snapshot with the new key
+go run ./cmd/snapshot sign -key /etc/doppler/master-new/master.key -config config.yml -version N+2 -out snapshot.json
+```
+
+Replicas that sync in step 2 switch keys on their own and keep the chain in their state file, so a restart still follows it. A replica that was offline through step 2 cannot verify later snapshots. While it keeps running it serves its last accepted copy; after a restart it has no valid state and denies all. To bring it back, set its `sync.public_key` to the new key and delete its state file. Destroy the old private key only after every replica has synced past step 2.
 
 ## Future Improvements
 

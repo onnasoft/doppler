@@ -241,6 +241,12 @@ func (s *Syncer) deliver(src string, data []byte) bool {
 		s.logf("sync: bad event from %s: %v", src, err)
 		return false
 	}
+	// A stream starts by repeating the current snapshot. One at or below the
+	// accepted version is dropped before it is verified: it could only be refused,
+	// and after a key rotation the old key no longer verifies it.
+	if snap.Version <= s.tracker.Version() {
+		return false
+	}
 	err = s.acceptFrom(src, snap)
 	switch {
 	case err == nil:
