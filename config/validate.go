@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/url"
@@ -59,6 +60,17 @@ func validate(c Config, shared bool) []string {
 					add("%s: cannot read %q: %v", field, p, err)
 				}
 			}
+		}
+	}
+	// tls_cert is what clients see on the proxy and sync ports. It must be a
+	// server certificate, not a CA: browsers refuse a CA presented as a server.
+	if (c.TLSAddr != "" || c.Sync.Listen != "") && !shared && c.TLSCert != "" {
+		isCA, err := certIsCA(c.TLSCert)
+		switch {
+		case err != nil:
+			add("tls_cert: %v", err)
+		case isCA:
+			add("tls_cert: %q is a CA certificate; use the server certificate (tls.crt), not ca.crt", c.TLSCert)
 		}
 	}
 
@@ -217,4 +229,22 @@ func validACLEntry(e string) string {
 		}
 	}
 	return ""
+}
+
+// certIsCA reports whether the first certificate in the PEM file at path is a
+// CA. A file with no certificate, or one that does not parse, is an error.
+func certIsCA(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, fmt.Errorf("cannot read %q: %v", path, err)
+	}
+	block, _ := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return false, fmt.Errorf("no PEM certificate found in %q", path)
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false, fmt.Errorf("cannot parse %q: %v", path, err)
+	}
+	return cert.IsCA, nil
 }

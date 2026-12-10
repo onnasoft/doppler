@@ -1,10 +1,18 @@
 package replica
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/internal/snapshot"
@@ -14,7 +22,7 @@ import (
 // downstream replica allowed to copy snapshots from it.
 func replicaWithDownstream(t *testing.T, m masterKeys, statePath, srcURL string) *Syncer {
 	t.Helper()
-	body := "addr: \":5000\"\ntls_cert: \"c\"\ntls_key: \"k\"\nsync:\n  listen: \"127.0.0.1:45444\"\n  sources:\n    - \"" + srcURL + "\"\n" +
+	body := "addr: \":5000\"\ntls_cert: \"" + leafCert(t) + "\"\ntls_key: \"k\"\nsync:\n  listen: \"127.0.0.1:45444\"\n  sources:\n    - \"" + srcURL + "\"\n" +
 		"  public_key: \"" + m.pubText + "\"\n  poll_seconds: 1\n" +
 		"  state_file: \"" + statePath + "\"\n" +
 		"  replicas:\n    downstream: \"" + TokenHash(testToken) + "\"\n"
@@ -93,4 +101,31 @@ func TestReplicaCopyRequiresToken(t *testing.T) {
 	if rec := do(t, true, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("copy served without a token: %d", rec.Code)
 	}
+}
+
+// leafCert writes a server certificate (not a CA) to the test's temp dir and
+// returns its path, so a configuration that names it passes validation.
+func leafCert(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "tls.crt")
+	if err := os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
