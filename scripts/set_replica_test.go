@@ -323,3 +323,14 @@ func TestRejectsMalformedIPv6SourceURL(t *testing.T) {
 		t.Fatal("file changed on a rejected URL")
 	}
 }
+
+func TestGenCertsCoversIPv6Name(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := genCerts(t, dir, "2001:db8::1"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	text, err := exec.Command("openssl", "x509", "-in", filepath.Join(dir, "tls.crt"), "-noout", "-checkip", "2001:db8:0:0:0:0:0:1").CombinedOutput()
+	if err != nil || !strings.Contains(string(text), "does match") {
+		t.Fatalf("IPv6 name not in certificate: %v %s", err, text)
+	}
+}

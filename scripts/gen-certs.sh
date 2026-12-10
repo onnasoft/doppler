@@ -9,7 +9,7 @@
 # nothing on the machine can issue further certificates.
 #
 # DOPPLER_TLS_NAMES adds names to the certificate, comma or space separated:
-# host names (DNS) and IPv4 addresses. Replicas reach their source by the name
+# host names (DNS), IPv4 addresses and IPv6 addresses (without brackets). Replicas reach their source by the name
 # in its URL, so the source's certificate must include that name. localhost and
 # 127.0.0.1 are always included.
 #
@@ -22,14 +22,22 @@ mkdir -p "$cert_dir"
 # Build the subjectAltName list: localhost, 127.0.0.1, then DOPPLER_TLS_NAMES.
 san="DNS:localhost,IP:127.0.0.1"
 for name in $(printf '%s' "${DOPPLER_TLS_NAMES:-}" | tr ',' ' '); do
-  if printf '%s' "$name" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
-    san="$san,IP:$name"
-  elif printf '%s' "$name" | grep -Eq '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$'; then
-    san="$san,DNS:$name"
-  else
-    echo "error: DOPPLER_TLS_NAMES has an invalid name: $name" >&2
-    exit 1
-  fi
+  case "$name" in
+    *:*)
+      # IPv6 address, written without brackets.
+      printf '%s' "$name" | grep -Eq '^[0-9A-Fa-f:]+$' ||
+        { echo "error: DOPPLER_TLS_NAMES has an invalid IPv6 address: $name" >&2; exit 1; }
+      san="$san,IP:$name" ;;
+    *)
+      if printf '%s' "$name" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+        san="$san,IP:$name"
+      elif printf '%s' "$name" | grep -Eq '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$'; then
+        san="$san,DNS:$name"
+      else
+        echo "error: DOPPLER_TLS_NAMES has an invalid name: $name" >&2
+        exit 1
+      fi ;;
+  esac
 done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM

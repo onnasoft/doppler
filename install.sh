@@ -32,7 +32,7 @@
 #   DOPPLER_SYNC_TOKEN         this replica's token (required with the URL)
 #   DOPPLER_SYNC_TOKEN_FILE    a file with the token instead of DOPPLER_SYNC_TOKEN
 #   DOPPLER_TLS_NAMES          names for this instance's certificate, comma
-#                              separated (host names, IPv4 addresses). Other
+#                              separated (host names, IPv4 or IPv6 addresses). Other
 #                              replicas use these names to reach it. A certificate
 #                              that does not cover them is generated again.
 #   DOPPLER_MASTER_CA          the master's CA certificate, copied to
@@ -141,9 +141,17 @@ install -m 0644 "$stage/$app.service" /etc/systemd/system/$app.service
 # Generating again also replaces the CA, so replicas that trust the old ca.crt
 # must be given the new one. A certificate that gen-certs.sh did not make is
 # never replaced.
+# Whether tls.crt covers a name. OpenSSL compares the names itself, so an IPv6
+# address matches in any notation (it prints them expanded).
 cert_covers() {
-  openssl x509 -in "$cert_dir/tls.crt" -noout -text 2>/dev/null |
-    grep -Eq "(DNS|IP Address):$1(,|\$)"
+  case "$1" in
+    *:*|[0-9]*.[0-9]*.[0-9]*.[0-9]*)
+      openssl x509 -in "$cert_dir/tls.crt" -noout -checkip "$1" 2>/dev/null |
+        grep -q "does match" ;;
+    *)
+      openssl x509 -in "$cert_dir/tls.crt" -noout -checkhost "$1" 2>/dev/null |
+        grep -q "does match" ;;
+  esac
 }
 made_by_gen_certs() {
   openssl x509 -in "$cert_dir/tls.crt" -noout -issuer 2>/dev/null |

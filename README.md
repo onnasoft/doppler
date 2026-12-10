@@ -355,7 +355,7 @@ rm -f "$TOKFILE"
 
 `DOPPLER_SYNC_TOKEN` also works, but then the token is in the command line.
 
-`DOPPLER_TLS_NAMES` adds names to this instance's certificate, comma separated: the host names and IPv4 addresses that other replicas use to reach it. Replicas that copy from this instance need its name in the certificate. If the certificate does not cover the names, the installer generates a new certificate and CA. Replicas that trust the old `ca.crt` then need the new one, so run the installer on them with the new `DOPPLER_MASTER_CA`.
+`DOPPLER_TLS_NAMES` adds names to this instance's certificate, comma separated: the host names and IP addresses (IPv4 or IPv6, without brackets) that other replicas use to reach it. Replicas that copy from this instance need its name in the certificate. If the certificate does not cover the names, the installer generates a new certificate and CA. Replicas that trust the old `ca.crt` then need the new one, so run the installer on them with the new `DOPPLER_MASTER_CA`.
 
 An installation made before `ca.crt` existed gets a new certificate and CA the next time the installer runs, if its `tls.crt` was made by `gen-certs.sh`. Clients that trusted the old certificate (browsers that imported it, `curl --proxy-cacert`) must import the new one, and replicas that copy from it must be given the new `ca.crt`. A certificate that was not made by `gen-certs.sh` is kept, and the installer prints a warning.
 
@@ -686,7 +686,7 @@ Not done:
 - [x] Metrics are on after install, on loopback only (`127.0.0.1:9100`). Set `metrics_addr` to expose them to other machines
 - [x] The replica token can be read from a file (`DOPPLER_SYNC_TOKEN_FILE`), so it stays out of the command line and the shell history. Passing it as `DOPPLER_SYNC_TOKEN` still works, but then it is in the history
 - [x] `set-replica.sh` accepts IPv6 literals in the source URL, in brackets: `https://[2001:db8::1]:5444/config`
-- [ ] `DOPPLER_TLS_NAMES` does not take IPv6 addresses yet, so a certificate for an IPv6 master must be made by hand with that address in its subjectAltName
+- [x] `DOPPLER_TLS_NAMES` takes IPv6 addresses (without brackets), so a certificate for an IPv6 master gets that address in its subjectAltName. Tested: the certificate carries the address, and the installer recognizes it in any notation
 - [ ] Test scripts for the container runs are not in the repository
 - [ ] Release-to-release test: the master in the tests was built from source, not from the release
 - [ ] Not tested: `max_failures` lockout on a replica, real browsers, load
