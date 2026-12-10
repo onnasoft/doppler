@@ -689,7 +689,8 @@ Not done:
 - [x] `DOPPLER_TLS_NAMES` takes IPv6 addresses (without brackets), so a certificate for an IPv6 master gets that address in its subjectAltName. Tested: the certificate carries the address, and the installer recognizes it in any notation
 - [x] Test scripts for the container runs are in the repository: `test/containers/run.sh` (with `test/containers/Dockerfile`). It runs a master, replica A and replica B from the checkout and checks sync, policy, restore from disk, and rotation. Run it with `test/containers/run.sh`; it removes its containers when it exits
 - [x] Release-to-release test: `DOPPLER_TEST_RELEASE=v0.1.4 test/containers/run.sh` installs the master, replica A and replica B from that published release, and builds only the snapshot tool from the tag's source. Passed for `v0.1.4`; `v0.1.3` fails its first check because it has no `sync.listen`. Without the variable the containers run the checkout's build
-- [ ] Not tested: `max_failures` lockout on a replica, real browsers, load
+- [x] `max_failures` lockout on a replica: `test/containers/run.sh` (check 6) publishes auth to B, and B answers 407 to five bad logins from one IP, refuses the correct password from that IP, and still accepts it from another IP. The block is per instance and per client IP, so the other replicas do not share it
+- [ ] Not tested: real browsers, load
 
 ## Future Improvements
 

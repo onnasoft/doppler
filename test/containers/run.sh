@@ -11,6 +11,8 @@
 #   3. with the master and A stopped, B restarts and restores version 1 from disk
 #   4. B, offline during a key rotation, follows it when it comes back
 #   5. a version published after the rotation reaches A and B
+#   6. with auth on, B blocks an IP after max_failures bad logins (also for the
+#      correct password), and another IP is not blocked
 #
 # Everything the script starts is removed when it exits.
 #
@@ -193,6 +195,43 @@ if wait_for $A "applied version 4 from" 120 && wait_for $B "applied version 4 fr
 else
   fail "5 version 4 published under the new key reached A and B"
 fi
+
+# Lockout: publish a configuration with auth, then check B's brute-force block.
+# Blocking is per instance and per client IP, so the master (another IP) is not
+# blocked by B's failures.
+docker exec $M sh -c "cd $snapdir && go build -o /usr/local/bin/hashpw ./cmd/hashpw"
+pw='Correct-horse-42!'
+hash_pw=$(docker exec $M sh -c "printf '%s\n' '$pw' | hashpw -c /etc/doppler/config.yml")
+cat > "$tmp/shared-auth.yml" <<EOF2
+ACL:
+  default: block
+  permit:
+    - "example.com"
+auth:
+  enabled: true
+  max_failures: 5
+  users:
+    tester: "$hash_pw"
+EOF2
+docker cp "$tmp/shared-auth.yml" "$M:/tmp/shared.yml"
+docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+if wait_for $B "applied version 5 from" 120; then pass "6a B applied version 5 (auth enabled)"; else fail "6a B applied version 5 (auth enabled)"; fi
+
+# proxy_code CONTAINER PASSWORD: the status B's TLS proxy returns for tester.
+proxy_code() {
+  docker exec "$1" curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+    --proxy https://127.0.0.1:5443 --proxy-cacert /etc/doppler/certs/ca.crt \
+    -U "tester:$2" http://example.com/
+}
+bad=""
+for i in 1 2 3 4 5; do bad="$bad $(proxy_code $B wrong-password)"; done
+if [ "$bad" = " 407 407 407 407 407" ]; then pass "6b five bad logins from B's view each get 407"; else fail "6b five bad logins from B's view each get 407 (got:$bad)"; fi
+blocked=$(proxy_code $B "$pw")
+if [ "$blocked" != 200 ]; then pass "6c correct password from the blocked IP is refused (status $blocked)"; else fail "6c correct password from the blocked IP is refused (status $blocked)"; fi
+# The master is another client IP. --proxy-insecure: B's certificate names B, not the master's view of it.
+other=$(docker exec $M curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy-insecure \
+  --proxy https://$B:5443 -U "tester:$pw" http://example.com/)
+if [ "$other" = 200 ]; then pass "6d correct password from another IP is accepted"; else fail "6d correct password from another IP is accepted (status $other)"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi
