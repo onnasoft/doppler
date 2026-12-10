@@ -1,7 +1,7 @@
 [Unit]
 Description=Advanced Proxy Logger
 After=network.target
-Documentation=https://github.com/juliotorresmoreno/doppler/blob/master/README.md
+Documentation=https://github.com/onnasoft/doppler/blob/master/README.md
 
 [Service]
 Type=simple

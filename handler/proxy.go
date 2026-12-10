@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
-	"github.com/juliotorresmoreno/doppler/helper"
-	"github.com/juliotorresmoreno/doppler/internal/utils"
+	"github.com/onnasoft/doppler/config"
+	"github.com/onnasoft/doppler/helper"
+	"github.com/onnasoft/doppler/internal/utils"
 )
 
 // Extra reasons for access events, beyond the ACL reasons in internal/utils.

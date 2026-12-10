@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/juliotorresmoreno/doppler/config"
-	"github.com/juliotorresmoreno/doppler/internal/utils"
+	"github.com/onnasoft/doppler/config"
+	"github.com/onnasoft/doppler/internal/utils"
 )
 
 // metricValue returns the value of an exact metric line, or -1 if absent.

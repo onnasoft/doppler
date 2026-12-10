@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 func resetMetrics() {

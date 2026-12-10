@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 // Forwarded requests do not share connections, and none stay open after the

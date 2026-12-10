@@ -297,13 +297,13 @@ Builds the binary into `dist/`, creates a self-signed certificate in `certs/` if
 Install the latest release (Linux, amd64 or arm64):
 
 ```bash
-curl -fsSL https://github.com/juliotorresmoreno/doppler/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | sudo sh
 ```
 
 To install a specific release, download its `install.sh` from that release and set `DOPPLER_VERSION`:
 
 ```bash
-curl -fsSL https://github.com/juliotorresmoreno/doppler/releases/download/v1.0.0/install.sh | sudo DOPPLER_VERSION=v1.0.0 sh
+curl -fsSL https://github.com/onnasoft/doppler/releases/download/v1.0.0/install.sh | sudo DOPPLER_VERSION=v1.0.0 sh
 ```
 
 The installer downloads the release archive for your architecture, checks it against `SHA256SUMS`, and installs it to `/usr/bin/doppler`. It creates `/etc/doppler/` with the configuration, a self-signed certificate in `/etc/doppler/certs/` (if missing), and `proxy.pac`. It creates the `doppler` system user, enables `doppler.service` at boot, and starts it.

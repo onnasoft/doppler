@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 	"golang.org/x/crypto/bcrypt"
 )
 

@@ -2,10 +2,10 @@
 # Installs Doppler as a systemd service.
 #
 # Install the latest release:
-#   curl -fsSL https://github.com/juliotorresmoreno/doppler/releases/latest/download/install.sh | sudo sh
+#   curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | sudo sh
 #
 # Install a specific release:
-#   curl -fsSL https://github.com/juliotorresmoreno/doppler/releases/download/v1.0.0/install.sh | sudo DOPPLER_VERSION=v1.0.0 sh
+#   curl -fsSL https://github.com/onnasoft/doppler/releases/download/v1.0.0/install.sh | sudo DOPPLER_VERSION=v1.0.0 sh
 #
 # Run from a checkout of the repository, it builds the binary from the source
 # instead (set DOPPLER_VERSION to install a release even from a checkout):
@@ -14,13 +14,13 @@
 # Environment:
 #   DOPPLER_VERSION  release tag to install (default: latest)
 #   DOPPLER_REPO     GitHub repository to download releases from
-#                    (default: juliotorresmoreno/doppler)
+#                    (default: onnasoft/doppler)
 #
 # /etc/doppler (config, certificates, proxy.pac) is kept on reinstall.
 set -eu
 
 app=doppler
-repo="${DOPPLER_REPO:-juliotorresmoreno/doppler}"
+repo="${DOPPLER_REPO:-onnasoft/doppler}"
 version="${DOPPLER_VERSION:-latest}"
 conf_dir=/etc/$app
 cert_dir=$conf_dir/certs

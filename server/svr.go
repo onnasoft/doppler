@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/juliotorresmoreno/doppler/config"
-	"github.com/juliotorresmoreno/doppler/handler"
-	"github.com/juliotorresmoreno/doppler/internal/utils"
-	"github.com/juliotorresmoreno/doppler/middleware"
+	"github.com/onnasoft/doppler/config"
+	"github.com/onnasoft/doppler/handler"
+	"github.com/onnasoft/doppler/internal/utils"
+	"github.com/onnasoft/doppler/middleware"
 )
 
 // Configure returns the plain HTTP server and, when tls_addr is set, a second

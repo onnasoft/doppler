@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 type Level string

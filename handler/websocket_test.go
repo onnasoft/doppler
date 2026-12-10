@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 // wsBackend answers a WebSocket upgrade with 101, then echoes bytes.

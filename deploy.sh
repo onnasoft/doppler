@@ -93,4 +93,4 @@ git push origin "$version"
 
 echo
 echo "Tag $version pushed. The release workflow will publish it:"
-echo "  https://github.com/juliotorresmoreno/doppler/actions"
+echo "  https://github.com/onnasoft/doppler/actions"

@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
-	"github.com/juliotorresmoreno/doppler/handler"
-	"github.com/juliotorresmoreno/doppler/server"
+	"github.com/onnasoft/doppler/config"
+	"github.com/onnasoft/doppler/handler"
+	"github.com/onnasoft/doppler/server"
 )
 
 // shutdownGrace is how long in-flight requests get to finish after a stop signal.

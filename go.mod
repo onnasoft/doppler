@@ -1,4 +1,4 @@
-module github.com/juliotorresmoreno/doppler
+module github.com/onnasoft/doppler
 
 go 1.26.0
 

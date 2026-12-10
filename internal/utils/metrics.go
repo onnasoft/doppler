@@ -5,7 +5,7 @@ import (
 	"io"
 	"net"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 	"net/http"
 	"sort"
 	"strings"

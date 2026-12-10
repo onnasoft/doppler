@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 // startProxyWithTimeouts is like startProxy but sets the HTTP server's read and

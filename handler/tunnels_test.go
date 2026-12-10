@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 func TestTunnelRegistryRefusesAfterClose(t *testing.T) {

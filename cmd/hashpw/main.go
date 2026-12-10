@@ -13,8 +13,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/juliotorresmoreno/doppler/config"
-	"github.com/juliotorresmoreno/doppler/helper"
+	"github.com/onnasoft/doppler/config"
+	"github.com/onnasoft/doppler/helper"
 )
 
 func main() {

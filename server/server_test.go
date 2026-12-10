@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/juliotorresmoreno/doppler/config"
+	"github.com/onnasoft/doppler/config"
 )
 
 // A request whose headers exceed max_header_bytes is refused by the server; a

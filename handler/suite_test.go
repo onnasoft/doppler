@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/juliotorresmoreno/doppler/config"
-	"github.com/juliotorresmoreno/doppler/internal/utils"
+	"github.com/onnasoft/doppler/config"
+	"github.com/onnasoft/doppler/internal/utils"
 )
 
 // fakeDNS makes the given names resolve to fixed addresses, so policy tests do
