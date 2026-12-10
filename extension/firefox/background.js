@@ -14,15 +14,23 @@ async function loadSettings() {
   return { pacUrl, username, password, enabled };
 }
 
+// Applies the proxy setting and records the result, so the settings page can
+// explain a failure. Firefox refuses the change until the user allows the
+// extension to run in private windows; that error is stored as proxyError.
 async function applyProxy() {
   const { pacUrl, enabled } = await loadSettings();
-  if (!enabled || !pacUrl) {
-    await browser.proxy.settings.set(DIRECT);
-    return;
+  try {
+    if (!enabled || !pacUrl) {
+      await browser.proxy.settings.set(DIRECT);
+    } else {
+      await browser.proxy.settings.set({
+        value: { proxyType: "autoConfig", autoConfigUrl: pacUrl },
+      });
+    }
+    await browser.storage.local.set({ proxyError: "" });
+  } catch (e) {
+    await browser.storage.local.set({ proxyError: String((e && e.message) || e) });
   }
-  await browser.proxy.settings.set({
-    value: { proxyType: "autoConfig", autoConfigUrl: pacUrl },
-  });
 }
 
 // The toolbar icon opens the settings in a tab, so they stay open while the

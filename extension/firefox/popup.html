@@ -11,6 +11,9 @@
     button { flex: 1; padding: 6px; }
     #status { margin-top: 10px; color: #555; min-height: 1.2em; }
     .warn { margin-top: 10px; font-size: 11px; color: #777; }
+    #permission { margin-top: 12px; padding: 10px; border: 1px solid #d97706; background: #fffbeb; color: #78350f; border-radius: 4px; }
+    #permission[hidden] { display: none; }
+    #permission ol { margin: 6px 0 0 18px; padding: 0; }
   </style>
 </head>
 <body>
@@ -28,7 +31,16 @@
     <button id="disconnect">Disconnect</button>
   </div>
   <div id="status"></div>
-  <p class="warn">The password is stored in this browser's extension storage, unencrypted. The proxy's TLS certificate must be trusted by Chrome.</p>
+  <div id="permission" hidden>
+    <strong>Firefox needs your permission to change the proxy.</strong>
+    <ol>
+      <li>Open add-on settings below.</li>
+      <li>Open Veilgate and set <em>Run in Private Windows</em> to <em>Allow</em>.</li>
+      <li>Come back here and press Connect.</li>
+    </ol>
+    <button id="openAddons" style="margin-top: 8px;">Open add-on settings</button>
+  </div>
+  <p class="warn">The password is stored in this browser's extension storage, unencrypted. The proxy's TLS certificate must be trusted by Firefox.</p>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -44,11 +44,12 @@ C=doppler-e2e-browser
 F=doppler-e2e-browser-fresh
 FF=doppler-e2e-firefox
 FFF=doppler-e2e-firefox-fresh
+FFW=doppler-e2e-firefox-warn
 tmp=$(mktemp -d)
 fails=0
 
 cleanup() {
-  for n in $M $A $B $C $F $FF $FFF; do docker rm -f "$n" >/dev/null 2>&1 || true; done
+  for n in $M $A $B $C $F $FF $FFF $FFW; do docker rm -f "$n" >/dev/null 2>&1 || true; done
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -347,7 +348,7 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
 PYEOF
 ca_b64=$(openssl x509 -in "$tmp/b-ca.crt" -outform DER | base64 -w0)
 
-ff_run() { # NAME ONLYBAD: starts Firefox in NAME and runs the driver; returns its status
+ff_run() { # NAME ONLYBAD [WARN]: starts Firefox in NAME and runs the driver; returns its status
   docker run -d --name "$1" --network "$net" --entrypoint sleep "$image" infinity >/dev/null
   docker exec "$1" mkdir -p /tmp/ff
   docker cp "$tmp/ext.xpi" "$1:/tmp/ff/ext.xpi"
@@ -357,10 +358,12 @@ ff_run() { # NAME ONLYBAD: starts Firefox in NAME and runs the driver; returns i
   for i in $(seq 60); do docker exec "$1" python3 -c "import socket; socket.create_connection(('127.0.0.1', 2828), 1)" 2>/dev/null && break; sleep 1; done
   docker exec -e PAC="https://$B:5443/proxy.pac" -e USER=tester -e PASS="$pw" -e BADPASS=wrong-password \
     -e GOOD="http://$M:8000/index.html" -e OTHER=http://other.test/ -e MARKER="doppler load target" \
-    -e CA_B64="$ca_b64" -e ONLYBAD="$2" "$1" timeout 300 python3 /tmp/ff/firefox-check.py
+    -e CA_B64="$ca_b64" -e ONLYBAD="$2" -e WARN="${3:-}" "$1" timeout 300 python3 /tmp/ff/firefox-check.py
 }
 if ff_run $FF ""; then pass "10a extension in Firefox: login, ACL and disconnect checks pass"; else fail "10a extension in Firefox: login, ACL and disconnect checks pass"; fi
 if ff_run $FFF 1; then pass "10b extension in fresh Firefox: a wrong password is refused"; else fail "10b extension in fresh Firefox: a wrong password is refused"; fi
+# Without the private-window permission, Firefox refuses the proxy change, and the settings page must say how to fix it.
+if ff_run $FFW "" 1; then pass "10c without the private-window permission, the settings page shows the steps"; else fail "10c without the private-window permission, the settings page shows the steps"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi
