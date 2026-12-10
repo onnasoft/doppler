@@ -50,6 +50,7 @@ func main() {
 		if err := syncer.Restore(); err != nil {
 			log.Println("replica: saved snapshot not used, denying all until synced:", err)
 		}
+		replica.Share(syncer)
 		log.Printf("replica: syncing from %d source(s) every %ds", len(conf.Sync.Sources), conf.Sync.PollSeconds)
 		go syncer.Run(stop)
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/onnasoft/doppler/config"
 )
@@ -19,13 +20,25 @@ func TokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ServeSnapshot handles GET /config on the master. It serves the signed snapshot
-// in sync.snapshot_file to replicas that present a token listed in
-// sync.replicas.
+// active is the replica's syncer, once Share has been called. It supplies the
+// snapshot that ServeSnapshot serves when this instance has no snapshot_file.
+var active atomic.Pointer[Syncer]
+
+// Share makes s's accepted snapshot the one GET /config serves on this instance,
+// so downstream replicas can copy it from here. It is called once, at startup.
+func Share(s *Syncer) {
+	active.Store(s)
+}
+
+// ServeSnapshot handles GET /config. It serves a signed snapshot to clients that
+// present a token listed in sync.replicas:
+//
+//   - a master serves the file in sync.snapshot_file;
+//   - a replica serves the last snapshot it accepted (see Share).
 //
 // The response is served only over TLS, because the snapshot contains password
-// hashes and the token travels in a header. Replicas still verify the signature,
-// so the master does not need to be trusted with the transport beyond access.
+// hashes and the token travels in a header. Clients still verify the signature,
+// so a copy from a replica is as trustworthy as one from the master.
 func ServeSnapshot(w http.ResponseWriter, r *http.Request) {
 	conf, err := config.GetConfig()
 	if err != nil {
@@ -36,24 +49,44 @@ func ServeSnapshot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "snapshots are served over TLS only", http.StatusForbidden)
 		return
 	}
-	if conf.Sync.SnapshotFile == "" {
-		http.NotFound(w, r)
-		return
-	}
 	if !authorized(r, conf.Sync.Replicas) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="doppler-config"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	data, err := os.ReadFile(conf.Sync.SnapshotFile)
-	if err != nil {
-		http.Error(w, "snapshot not available", http.StatusServiceUnavailable)
+	data, status, msg := servedSnapshot(conf)
+	if status != http.StatusOK {
+		http.Error(w, msg, status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(data)
+}
+
+// servedSnapshot returns the bytes to serve and an HTTP status for failure.
+func servedSnapshot(conf config.Config) ([]byte, int, string) {
+	if conf.Sync.SnapshotFile != "" {
+		data, err := os.ReadFile(conf.Sync.SnapshotFile)
+		if err != nil {
+			return nil, http.StatusServiceUnavailable, "snapshot not available"
+		}
+		return data, http.StatusOK, ""
+	}
+	s := active.Load()
+	if s == nil {
+		return nil, http.StatusNotFound, "no snapshot is published here"
+	}
+	snap, ok := s.Current()
+	if !ok {
+		return nil, http.StatusServiceUnavailable, "no snapshot accepted yet"
+	}
+	data, err := snap.Encode()
+	if err != nil {
+		return nil, http.StatusInternalServerError, "internal error"
+	}
+	return data, http.StatusOK, ""
 }
 
 // authorized reports whether the request carries a token whose hash is listed.

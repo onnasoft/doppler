@@ -197,6 +197,12 @@ func (s *Syncer) Run(ctx context.Context) {
 	}
 }
 
+// Current returns the last accepted snapshot. The second result is false if
+// none has been accepted yet.
+func (s *Syncer) Current() (snapshot.Snapshot, bool) {
+	return s.tracker.Current()
+}
+
 // Version returns the accepted snapshot version, or 0 if none is accepted.
 func (s *Syncer) Version() uint64 {
 	return s.tracker.Version()
