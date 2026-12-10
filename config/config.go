@@ -47,6 +47,11 @@ type ACL struct {
 // URLs that serve a signed snapshot (GET /config); every snapshot is verified
 // with PublicKey before it is used. Empty Sources means no replication.
 type Sync struct {
+	// Listen is the address of a separate TLS listener that serves the sync
+	// endpoints, GET /config and GET /config/stream, and nothing else. The proxy
+	// listeners never serve them, so the sync protocol is not on the proxy's
+	// ports. Empty means the endpoints are not served. Requires tls_cert and tls_key.
+	Listen    string   `yaml:"listen"`
 	Sources   []string `yaml:"sources"`
 	PublicKey string   `yaml:"public_key"` // base64 Ed25519 public key of the master
 	// PollSeconds is how often a replica asks its sources for a newer snapshot.

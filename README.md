@@ -341,7 +341,7 @@ Then install the replica with the master's details:
 
 ```sh
 curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | \
-  sudo DOPPLER_MASTER_URL=https://master.example.com:5443/config \
+  sudo DOPPLER_MASTER_URL=https://master.example.com:5444/config \
        DOPPLER_MASTER_PUBLIC_KEY='<master.pub>' \
        DOPPLER_SYNC_TOKEN='<token>' \
        DOPPLER_MASTER_CA=/path/to/master-ca.crt sh
@@ -527,7 +527,7 @@ Shared settings are `ACL`, `auth` (users as bcrypt hashes, password policy), `li
 ### How it works
 
 - **Snapshot.** A JSON document `{version, issued_at, config, key_next, signature}`. `config` is the shared YAML text. The signature (Ed25519) covers the version, the issue time, a SHA-256 digest of `config`, and `key_next` when present.
-- **Master.** Serves the snapshot in the file named by `sync.snapshot_file` on `GET /config`, and streams changes on `GET /config/stream` (Server-Sent Events). `sync.replicas` maps each replica name to the SHA-256 of its token. Both endpoints work over TLS only, with `Authorization: Bearer <token>`: plain HTTP gets `403`, a wrong or missing token gets `401`.
+- **Master.** Serves the snapshot in the file named by `sync.snapshot_file` on `GET /config`, and streams changes on `GET /config/stream` (Server-Sent Events). Both are served only on `sync.listen`, a separate TLS port, and never on the proxy ports. Open that port only to the replicas. `sync.replicas` maps each replica name to the SHA-256 of its token. Both endpoints work over TLS only, with `Authorization: Bearer <token>`: plain HTTP gets `403`, a wrong or missing token gets `401`.
 - **Replica.** Sets `sync.sources` (URLs of the master or of another replica, tried in order), `sync.public_key` (the master's key, pinned), `sync.token`, and optionally `sync.ca_file`. It follows the stream of the first source that offers one. A source without a stream is polled every `sync.poll_seconds` (1 to 3600, default 60). After a failure or a closed stream, it retries with a wait that starts at 1 second and doubles up to `poll_seconds`, never more than one hour.
 - **Acceptance.** A snapshot is applied only if its signature verifies with the current key, its version is higher than the accepted one, `key_next` (if any) is a valid, different key, the configuration passes the same validation as startup, and the snapshot is saved to disk before it becomes active. A failed save restores the previous configuration.
 - **Persistence.** The accepted snapshot and the chain of key rotations are saved in `sync.state_file` (default `/var/lib/doppler/snapshot.json`, mode `0600`). No private or public key is stored: on start, the replica verifies the chain from the key in its own configuration. A state file that does not verify is not used.
@@ -546,6 +546,7 @@ Add to the master's `/etc/doppler/config.yml`:
 
 ```yaml
 sync:
+  listen: ":5444"
   snapshot_file: "/etc/doppler/snapshot.json"
   replicas:
     replica-a: "<sha-256 of the token>"
@@ -560,7 +561,7 @@ The installer does this when given the master's details; see [Install as a repli
 ```yaml
 sync:
   sources:
-    - "https://master.example.com:5443/config"
+    - "https://master.example.com:5444/config"
   public_key: "<master.pub>"
   token: "<token>"
   poll_seconds: 60
@@ -647,6 +648,7 @@ Done, and checked in systemd containers unless noted:
 - [x] Signed snapshots (Ed25519), verified by every replica with the pinned master key
 - [x] Versions only move forward; a replica refuses older, equal or invalid snapshots (unit tests)
 - [x] Live changes over TLS (`GET /config/stream`), with backoff capped at `poll_seconds` and at one hour
+- [x] Sync endpoints on their own TLS port (`sync.listen`, default 5444 in the examples), never on the proxy ports. Replicas that used `:5443/config` must use the sync port
 - [x] Polling fallback for sources without a stream
 - [x] Replicas serve their accepted snapshot to other replicas (chain master → A → B)
 - [x] Saved state survives restarts; a restarted replica follows the key-rotation chain, and restores from disk with the master and upstream down

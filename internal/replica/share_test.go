@@ -14,7 +14,7 @@ import (
 // downstream replica allowed to copy snapshots from it.
 func replicaWithDownstream(t *testing.T, m masterKeys, statePath, srcURL string) *Syncer {
 	t.Helper()
-	body := "addr: \":5000\"\nsync:\n  sources:\n    - \"" + srcURL + "\"\n" +
+	body := "addr: \":5000\"\ntls_cert: \"c\"\ntls_key: \"k\"\nsync:\n  listen: \"127.0.0.1:45444\"\n  sources:\n    - \"" + srcURL + "\"\n" +
 		"  public_key: \"" + m.pubText + "\"\n  poll_seconds: 1\n" +
 		"  state_file: \"" + statePath + "\"\n" +
 		"  replicas:\n    downstream: \"" + TokenHash(testToken) + "\"\n"

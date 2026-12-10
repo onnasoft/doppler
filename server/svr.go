@@ -20,8 +20,6 @@ func Configure() (*http.Server, *http.Server) {
 	r := mux.NewRouter()
 	r.Use(middleware.Cors)
 	r.HandleFunc("/proxy.pac", servePAC).Methods("GET")
-	r.HandleFunc("/config", replica.ServeSnapshot).Methods("GET")
-	r.HandleFunc("/config/stream", replica.ServeStream).Methods("GET")
 
 	conf, _ := config.GetConfig()
 	h := handler.ProxyHandler(r)
@@ -50,6 +48,26 @@ func Configure() (*http.Server, *http.Server) {
 		}
 	}
 	return server, tlsServer
+}
+
+// ConfigureSync returns the server for the sync endpoints, or nil when
+// sync.listen is empty. It serves only GET /config and GET /config/stream, over
+// TLS, on its own address. The proxy listeners do not serve them.
+func ConfigureSync() *http.Server {
+	conf, _ := config.GetConfig()
+	if conf.Sync.Listen == "" {
+		return nil
+	}
+	r := mux.NewRouter()
+	r.HandleFunc("/config", replica.ServeSnapshot).Methods("GET")
+	r.HandleFunc("/config/stream", replica.ServeStream).Methods("GET")
+	return &http.Server{
+		Addr:         conf.Sync.Listen,
+		Handler:      r,
+		IdleTimeout:  time.Duration(conf.IdleTimeout) * time.Second,
+		ReadTimeout:  time.Duration(conf.ReadTimeout) * time.Second,
+		WriteTimeout: time.Duration(conf.WriteTimeout) * time.Second,
+	}
 }
 
 func maxHeaderBytes(conf config.Config) int {

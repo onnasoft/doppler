@@ -56,6 +56,7 @@ func main() {
 	}
 
 	svr, tlsSvr := server.Configure()
+	syncSvr := server.ConfigureSync()
 	metricsSvr := server.ConfigureMetrics()
 
 	if tlsSvr != nil {
@@ -74,6 +75,25 @@ func main() {
 		log.Println("TLS server listening on " + tlsSvr.Addr)
 		go func() {
 			if err := tlsSvr.ServeTLS(tlsConn, conf.TLSCert, conf.TLSKey); err != nil && err != http.ErrServerClosed {
+				log.Fatal(err)
+			}
+		}()
+	}
+
+	if syncSvr != nil {
+		if conf.TLSCert == "" || conf.TLSKey == "" {
+			log.Fatal("sync.listen requires both tls_cert and tls_key")
+		}
+		if _, err := tls.LoadX509KeyPair(conf.TLSCert, conf.TLSKey); err != nil {
+			log.Fatal("invalid TLS certificate/key: ", err)
+		}
+		syncConn, err := net.Listen("tcp", syncSvr.Addr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Println("Sync endpoints listening on " + syncSvr.Addr)
+		go func() {
+			if err := syncSvr.ServeTLS(syncConn, conf.TLSCert, conf.TLSKey); err != nil && err != http.ErrServerClosed {
 				log.Fatal(err)
 			}
 		}()
@@ -130,6 +150,9 @@ func main() {
 	replica.CloseStreams()
 	ctx, done := context.WithTimeout(context.Background(), shutdownGrace)
 	defer done()
+	if syncSvr != nil {
+		syncSvr.Shutdown(ctx)
+	}
 	if metricsSvr != nil {
 		metricsSvr.Shutdown(ctx)
 	}

@@ -158,3 +158,39 @@ func TestMetricsListenerServesOnlyMetrics(t *testing.T) {
 		t.Error("metrics listener should be off when metrics_addr is empty")
 	}
 }
+
+// The sync endpoints are not served by the proxy handler: over TLS a request to
+// /config gets no sync response, while the sync server answers it.
+func TestSyncEndpointsAreOnlyOnTheSyncServer(t *testing.T) {
+	config.Set(config.Config{
+		Addr: "127.0.0.1:0", ACL: config.ACL{Default: "permit"}, ReadTimeout: 5, WriteTimeout: 5,
+		Sync: config.Sync{Listen: "127.0.0.1:0"},
+	})
+	svr, _ := Configure()
+	req := httptest.NewRequest(http.MethodGet, "/config", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	svr.Handler.ServeHTTP(rec, req)
+	if rec.Header().Get("WWW-Authenticate") != "" {
+		t.Fatal("proxy handler answered the sync protocol")
+	}
+
+	sync := ConfigureSync()
+	if sync == nil {
+		t.Fatal("no sync server with sync.listen set")
+	}
+	req = httptest.NewRequest(http.MethodGet, "/config", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec = httptest.NewRecorder()
+	sync.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("sync server did not answer the sync protocol: %d", rec.Code)
+	}
+}
+
+func TestConfigureSyncIsNilWithoutListen(t *testing.T) {
+	config.Set(config.Config{Addr: "127.0.0.1:0", ACL: config.ACL{Default: "permit"}})
+	if ConfigureSync() != nil {
+		t.Fatal("sync server created without sync.listen")
+	}
+}

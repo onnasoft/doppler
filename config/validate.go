@@ -108,6 +108,20 @@ func validate(c Config, shared bool) []string {
 		}
 	}
 
+	// The sync endpoints are served only on sync.listen, so a master or a replica
+	// that serves copies must set it. Otherwise nothing would serve them.
+	if c.Sync.Listen != "" {
+		validListen("sync.listen", c.Sync.Listen, false)
+		if c.Sync.Listen == c.Addr || c.Sync.Listen == c.TLSAddr || c.Sync.Listen == c.MetricsAddr {
+			add("sync.listen must differ from addr, tls_addr and metrics_addr")
+		}
+		if c.TLSCert == "" || c.TLSKey == "" {
+			add("sync.listen: tls_cert and tls_key are required; the sync endpoints are TLS only")
+		}
+	} else if c.Sync.SnapshotFile != "" || len(c.Sync.Replicas) > 0 {
+		add("sync.listen: required when sync.snapshot_file or sync.replicas is set; the sync endpoints are served only there")
+	}
+
 	if len(c.Sync.Sources) > 0 {
 		if _, err := snapshot.ParsePublicKey(c.Sync.PublicKey); err != nil {
 			add("sync.public_key: %v", err)

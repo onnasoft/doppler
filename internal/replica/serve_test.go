@@ -18,7 +18,7 @@ const testToken = "s3cr3t-token-for-replica-a"
 // request that may be sent over TLS or plain HTTP.
 func serveWith(t *testing.T, snapshotFile string, replicas map[string]string) {
 	t.Helper()
-	body := "addr: \":5000\"\nsync:\n  poll_seconds: 60\n  snapshot_file: \"" + snapshotFile + "\"\n  replicas:\n"
+	body := "addr: \":5000\"\ntls_cert: \"c\"\ntls_key: \"k\"\nsync:\n  listen: \"127.0.0.1:45444\"\n  poll_seconds: 60\n  snapshot_file: \"" + snapshotFile + "\"\n  replicas:\n"
 	for name, hash := range replicas {
 		body += "    " + name + ": \"" + hash + "\"\n"
 	}

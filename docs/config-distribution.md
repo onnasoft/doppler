@@ -48,6 +48,7 @@ El master publica una instantánea firmada, como JSON:
 
 Su configuración local (`config.yml`) contiene:
 
+- `sync.listen`: dirección de un listener TLS propio que sirve solo `GET /config` y `GET /config/stream`. Los puertos del proxy nunca los sirven. Obligatorio si hay `sync.snapshot_file` o `sync.replicas`, y necesita `tls_cert` y `tls_key`.
 - `sync.sources`: URLs `https://…/config` del master o de otras réplicas, en orden de preferencia.
 - `sync.public_key`: clave pública del master, fijada localmente.
 - `sync.token`: token propio para leer la fuente.
@@ -130,7 +131,8 @@ Probado en contenedores: una réplica apagada durante dos rotaciones y una publi
 ## Seguridad
 
 - **Canal:** HTTPS. La réplica verifica el certificado del master y, además, la firma de cada instantánea.
-- **Lectura:** `GET /config` y `GET /config/stream` solo responden por TLS (`403` si no) y con un token listado en `sync.replicas` (`401` si no). La comparación del token es en tiempo constante. El master guarda solo el hash del token.
+- **Puerto:** `GET /config` y `GET /config/stream` solo se sirven en `sync.listen`, un puerto TLS separado del proxy. El proxy responde `404` a esas rutas.
+- **Lectura:** solo por TLS (`403` si no) y con un token listado en `sync.replicas` (`401` si no). La comparación del token es en tiempo constante. El master guarda solo el hash del token.
 - **Respuestas:** `Cache-Control: no-store`. La configuración contiene hashes de contraseñas.
 - **Pares:** una réplica acepta una instantánea de un par solo si la firma es válida. Un par comprometido no puede modificar la política, solo servir una copia antigua, y la regla de versión lo impide.
 - **Estado en disco:** permisos `0600`, sin claves privadas ni claves públicas que no estén encadenadas.

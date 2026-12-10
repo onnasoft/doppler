@@ -15,7 +15,7 @@
 # the master and keeps serving if the master is down). Get the token from the
 # master with: snapshot token -name NAME, and the public key from master.pub:
 #   curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | \
-#     sudo DOPPLER_MASTER_URL=https://master.example.com:5443/config \
+#     sudo DOPPLER_MASTER_URL=https://master.example.com:5444/config \
 #          DOPPLER_MASTER_PUBLIC_KEY=... DOPPLER_SYNC_TOKEN=... \
 #          [DOPPLER_MASTER_CA=/path/to/master-ca.crt] sh
 #
