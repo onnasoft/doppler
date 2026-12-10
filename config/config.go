@@ -52,6 +52,7 @@ type Config struct {
 	TLSCert      string `yaml:"tls_cert"`
 	TLSKey       string `yaml:"tls_key"`
 	PublicHost   string `yaml:"public_host"` // host clients use to reach this proxy, e.g. proxy.example.com
+	PACPort      int    `yaml:"pac_port"`    // port written into proxy.pac; 0 = the port of tls_addr
 	Logger       bool   `yaml:"logger"`
 	ReadTimeout  int    `yaml:"read_timeout"`
 	WriteTimeout int    `yaml:"write_timeout"`

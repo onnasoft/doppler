@@ -73,6 +73,9 @@ func Validate(c Config) []string {
 	if c.PublicHost != "" && (strings.Contains(c.PublicHost, "/") || strings.ContainsAny(c.PublicHost, " \t")) {
 		add("public_host: %q must be a host name or IP only", c.PublicHost)
 	}
+	if c.PACPort < 0 || c.PACPort > 65535 {
+		add("pac_port: %d must be between 1 and 65535, or 0 to use the tls_addr port", c.PACPort)
+	}
 
 	nonNeg := map[string]int64{
 		"limit":                       int64(c.Limit),
