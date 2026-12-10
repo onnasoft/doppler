@@ -485,4 +485,8 @@ Today, Doppler remains an independent project exploring practical approaches to 
 
 ## License
 
-The repository does not yet include a LICENSE file. Until one is added, no license to use, copy, modify or distribute this code is granted. Ownership of the code and any licensing terms are pending review.
+Copyright (C) Julio Torres.
+
+Doppler is free software, licensed under the [GNU Affero General Public License v3.0](LICENSE). You may use, modify and redistribute it under those terms. If you run a modified version as a network service, you must make its source code available to the users of that service.
+
+Commercial licenses that do not carry the AGPL obligations may be available by agreement with the copyright holder. Contact the author for details.
