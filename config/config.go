@@ -49,6 +49,8 @@ type ACL struct {
 type Sync struct {
 	Sources   []string `yaml:"sources"`
 	PublicKey string   `yaml:"public_key"` // base64 Ed25519 public key of the master
+	// PollSeconds is how often a replica asks its sources for a newer snapshot.
+	PollSeconds int `yaml:"poll_seconds"`
 }
 
 type Config struct {
@@ -125,6 +127,7 @@ func defaults() Config {
 		MaxConnections: 1024,
 		AccessLog:      true,
 		DialTimeout:    10,
+		Sync:           Sync{PollSeconds: 60},
 		MaxHeaderBytes: 16 << 10,
 		Auth: Auth{
 			Enabled:          false,

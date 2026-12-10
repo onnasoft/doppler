@@ -21,14 +21,8 @@ ACL:
 // resetCurrent forgets the running configuration, as at process start.
 func resetCurrent(t *testing.T) {
 	t.Helper()
-	reset := func() {
-		activateMu.Lock()
-		defer activateMu.Unlock()
-		current.Store(nil)
-		sharedStarted = false
-	}
-	reset()
-	t.Cleanup(reset)
+	Reset()
+	t.Cleanup(Reset)
 }
 
 func TestParseSharedRequiresExplicitDefault(t *testing.T) {

@@ -33,6 +33,14 @@ func NewTracker(pub ed25519.PublicKey) *Tracker {
 // Accept verifies s and stores it if it is the newest version seen. On error,
 // the accepted snapshot is left unchanged.
 func (t *Tracker) Accept(s Snapshot) error {
+	return t.AcceptWith(s, nil)
+}
+
+// AcceptWith is Accept with one more step. After the checks pass, apply runs
+// with s; if it returns an error, s is not stored. A replica activates the
+// configuration in apply, so the accepted version and the running configuration
+// always match. apply may be nil.
+func (t *Tracker) AcceptWith(s Snapshot, apply func(Snapshot) error) error {
 	if err := s.Verify(t.pub); err != nil {
 		return err
 	}
@@ -44,6 +52,11 @@ func (t *Tracker) Accept(s Snapshot) error {
 	defer t.mu.Unlock()
 	if t.has && s.Version <= t.current.Version {
 		return ErrNotNewer
+	}
+	if apply != nil {
+		if err := apply(s); err != nil {
+			return err
+		}
 	}
 	t.current = s
 	t.has = true

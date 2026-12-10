@@ -14,6 +14,7 @@ import (
 
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/handler"
+	"github.com/onnasoft/doppler/internal/replica"
 	"github.com/onnasoft/doppler/server"
 )
 
@@ -30,6 +31,10 @@ func main() {
 	if errs := config.Validate(conf); len(errs) > 0 {
 		log.Fatalf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
 	}
+	// stop is cancelled on SIGINT or SIGTERM and stops the background work.
+	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
 	svr, tlsSvr := server.Configure()
 	metricsSvr := server.ConfigureMetrics()
 
@@ -96,8 +101,17 @@ func main() {
 		}
 	}()
 
-	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+	// A replica keeps its shared configuration in step with its sources. Until
+	// the first snapshot is accepted it denies everything (see config.GetConfig).
+	if len(conf.Sync.Sources) > 0 {
+		syncer, err := replica.New(conf.Sync, &http.Client{Timeout: 15 * time.Second}, log.Printf)
+		if err != nil {
+			log.Fatal("invalid sync configuration: ", err)
+		}
+		log.Printf("replica: syncing from %d source(s) every %ds", len(conf.Sync.Sources), conf.Sync.PollSeconds)
+		go syncer.Run(stop)
+	}
+
 	<-stop.Done()
 	log.Println("shutting down: closing tunnels")
 

@@ -103,6 +103,9 @@ func Validate(c Config) []string {
 		if _, err := snapshot.ParsePublicKey(c.Sync.PublicKey); err != nil {
 			add("sync.public_key: %v", err)
 		}
+		if c.Sync.PollSeconds < 1 {
+			add("sync.poll_seconds: must be at least 1 (got %d)", c.Sync.PollSeconds)
+		}
 		for _, src := range c.Sync.Sources {
 			u, err := url.Parse(src)
 			if err != nil || u.Scheme != "https" || u.Host == "" {

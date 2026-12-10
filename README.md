@@ -488,14 +488,14 @@ It has no graphical interface and no administrative API. Its management is done 
 A master instance holds the shared configuration. Replica instances download it, receive changes in real time, and keep serving with their last accepted copy if the master or every source is unavailable. Design: [docs/config-distribution.md](docs/config-distribution.md).
 
 - [x] Signed configuration snapshots (Ed25519): signing and verification in `internal/snapshot`, key generation and signing with `cmd/snapshot`.
-- [ ] Replicas pin the master's public key and verify every snapshot they download. Done: the `sync` settings with key validation, and a verified fetch (`snapshot.Fetch`) that returns nothing unless the signature is valid. Pending: the running service does not download snapshots yet.
+- [x] Replicas pin the master's public key and verify every snapshot they download. The running service fetches from `sync.sources` at startup and every `sync.poll_seconds`, verifies each snapshot, and activates it only if it is newer and valid. The master endpoint `GET /config` is not implemented yet; the tests use a stand-in server.
 - [x] Monotonic version numbers: a replica never accepts an older version. Enforced by `snapshot.Tracker`, which also rejects equal versions and invalid signatures without changing the accepted snapshot. The running service does not use it yet.
 - [ ] Shared and local settings separated; listener addresses, certificates and `public_host` stay local.
 - [ ] Persistent connection (Server-Sent Events over HTTPS) for real-time changes, with reconnection and backoff.
 - [ ] Polling fallback when the stream is unavailable.
 - [ ] Replicas serve their last accepted snapshot, so other replicas can copy it.
 - [ ] Last accepted snapshot saved to disk; restarts work without the master.
-- [ ] Cold start without a snapshot: deny all until synchronized.
+- [x] Cold start without a snapshot: deny all until synchronized.
 - [ ] Key rotation through the signed channel (`key_next`).
 - [ ] Per-replica tokens for the stream; read-only access to the shared configuration.
 - [ ] Metrics: config version, age of the last sync, sync errors by reason.

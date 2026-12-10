@@ -137,3 +137,47 @@ func TestTrackerConcurrentAcceptsKeepHighest(t *testing.T) {
 		t.Fatalf("after concurrent accepts, version = %d, want 50", tr.Version())
 	}
 }
+
+func TestTrackerAcceptWithStoresOnlyWhenApplySucceeds(t *testing.T) {
+	pub, priv := newKeys(t)
+	tr := NewTracker(pub)
+	if err := tr.Accept(signed(t, priv, 1, sampleConfig)); err != nil {
+		t.Fatal(err)
+	}
+
+	failing := errors.New("configuration rejected")
+	err := tr.AcceptWith(signed(t, priv, 2, sampleConfig), func(Snapshot) error { return failing })
+	if !errors.Is(err, failing) {
+		t.Fatalf("apply error not returned: %v", err)
+	}
+	if tr.Version() != 1 {
+		t.Fatalf("version advanced to %d although apply failed", tr.Version())
+	}
+
+	var applied uint64
+	if err := tr.AcceptWith(signed(t, priv, 3, sampleConfig), func(s Snapshot) error {
+		applied = s.Version
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 3 || tr.Version() != 3 {
+		t.Fatalf("apply saw version %d, accepted %d", applied, tr.Version())
+	}
+}
+
+func TestTrackerAcceptWithDoesNotApplyOlderVersions(t *testing.T) {
+	pub, priv := newKeys(t)
+	tr := NewTracker(pub)
+	if err := tr.Accept(signed(t, priv, 5, sampleConfig)); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	err := tr.AcceptWith(signed(t, priv, 4, sampleConfig), func(Snapshot) error {
+		called = true
+		return nil
+	})
+	if !errors.Is(err, ErrNotNewer) || called {
+		t.Fatalf("older version reached apply: err=%v called=%v", err, called)
+	}
+}

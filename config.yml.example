@@ -45,3 +45,4 @@ ACL:
 #   sources:
 #     - "https://master.example.com:5443/config"
 #   public_key: "<base64 public key from: snapshot keygen>"
+#   poll_seconds: 60   # how often to ask the sources for a newer snapshot

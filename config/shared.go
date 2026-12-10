@@ -104,3 +104,12 @@ func loadLocal() (Config, error) {
 func isReplica(c Config) bool {
 	return len(c.Sync.Sources) > 0
 }
+
+// Reset forgets the running configuration and the snapshot state, so the next
+// GetConfig loads the file again. It is meant for tests.
+func Reset() {
+	activateMu.Lock()
+	defer activateMu.Unlock()
+	current.Store(nil)
+	sharedStarted = false
+}

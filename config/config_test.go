@@ -117,21 +117,23 @@ func TestValidateSync(t *testing.T) {
 		name    string
 		sources []string
 		key     string
+		poll    int
 		wantErr string
 	}{
-		{"no sync configured", nil, "", ""},
-		{"https source with pinned key", []string{"https://master.example:5443/config"}, validKey, ""},
-		{"source without key", []string{"https://master.example:5443/config"}, "", "sync.public_key"},
-		{"key is not base64", []string{"https://master.example:5443/config"}, "not base64 !!", "sync.public_key"},
-		{"key has wrong size", []string{"https://master.example:5443/config"}, "AAAA", "sync.public_key"},
-		{"plain http source", []string{"http://master.example/config"}, validKey, "sync.sources"},
-		{"source without host", []string{"https:///config"}, validKey, "sync.sources"},
-		{"unparseable source", []string{"https://[::1"}, validKey, "sync.sources"},
+		{"no sync configured", nil, "", 60, ""},
+		{"https source with pinned key", []string{"https://master.example:5443/config"}, validKey, 60, ""},
+		{"source without key", []string{"https://master.example:5443/config"}, "", 60, "sync.public_key"},
+		{"key is not base64", []string{"https://master.example:5443/config"}, "not base64 !!", 60, "sync.public_key"},
+		{"key has wrong size", []string{"https://master.example:5443/config"}, "AAAA", 60, "sync.public_key"},
+		{"plain http source", []string{"http://master.example/config"}, validKey, 60, "sync.sources"},
+		{"source without host", []string{"https:///config"}, validKey, 60, "sync.sources"},
+		{"unparseable source", []string{"https://[::1"}, validKey, 60, "sync.sources"},
+		{"zero poll interval", []string{"https://master.example:5443/config"}, validKey, 0, "sync.poll_seconds"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := defaults()
-			c.Sync = Sync{Sources: tc.sources, PublicKey: tc.key}
+			c.Sync = Sync{Sources: tc.sources, PublicKey: tc.key, PollSeconds: tc.poll}
 			errs := Validate(c)
 			if tc.wantErr == "" {
 				if len(errs) != 0 {
