@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/onnasoft/doppler/config"
@@ -131,9 +132,15 @@ func readPublished(path string, pub ed25519.PublicKey) (snapshot.Snapshot, bool,
 	return prev, true, nil
 }
 
-// writeAtomic replaces path with data. The file is readable by the service
-// user only through its group, so it is written 0640.
+// writeAtomic replaces path with data. The file is 0640 and belongs to the owner
+// of the file it replaces, or of its directory when it is new. That is the
+// service user in an installed master, so the service can read it after publish
+// runs as root.
 func writeAtomic(path string, data []byte) error {
+	uid, gid, err := ownerFor(path)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".publish-*.tmp")
 	if err != nil {
 		return err
@@ -143,6 +150,10 @@ func writeAtomic(path string, data []byte) error {
 	if err := tmp.Chmod(0o640); err != nil {
 		tmp.Close()
 		return err
+	}
+	if err := tmp.Chown(uid, gid); err != nil {
+		tmp.Close()
+		return fmt.Errorf("giving %s to its owner: %w (run publish as root)", path, err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
@@ -156,4 +167,22 @@ func writeAtomic(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(name, path)
+}
+
+// ownerFor returns the owner and group the published file should have: those of
+// the file it replaces, or of its directory when there is none yet.
+func ownerFor(path string) (int, int, error) {
+	target := path
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		target = filepath.Dir(path)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return 0, 0, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, errors.New("cannot read the owner of " + target)
+	}
+	return int(st.Uid), int(st.Gid), nil
 }

@@ -13,16 +13,27 @@ import (
 	"github.com/onnasoft/doppler/config"
 )
 
-func TestNextBackoffCapsAtOneHour(t *testing.T) {
+func TestNextBackoffNeverExceedsPollInterval(t *testing.T) {
+	poll := 60 * time.Second
 	d := minBackoff
 	for i := 0; i < 40; i++ {
-		d = nextBackoff(d)
-		if d > time.Hour {
-			t.Fatalf("backoff %s exceeds one hour", d)
+		d = nextBackoff(d, poll)
+		if d > poll {
+			t.Fatalf("retry wait %s exceeds the poll interval %s", d, poll)
 		}
 	}
+	if d != poll {
+		t.Fatalf("retry wait settled at %s, want the poll interval", d)
+	}
+}
+
+func TestNextBackoffCapsAtOneHourForLongPoll(t *testing.T) {
+	d := minBackoff
+	for i := 0; i < 40; i++ {
+		d = nextBackoff(d, min(3600*time.Second, maxInterval))
+	}
 	if d != time.Hour {
-		t.Fatalf("backoff settled at %s, want 1h", d)
+		t.Fatalf("retry wait settled at %s, want 1h", d)
 	}
 }
 

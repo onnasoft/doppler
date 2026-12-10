@@ -11,12 +11,29 @@
 # instead (set DOPPLER_VERSION to install a release even from a checkout):
 #   sudo ./install.sh
 #
-# Environment:
-#   DOPPLER_VERSION  release tag to install (default: latest)
-#   DOPPLER_REPO     GitHub repository to download releases from
-#                    (default: onnasoft/doppler)
+# Install as a replica of a master (it fetches the signed configuration from
+# the master and keeps serving if the master is down). Get the token from the
+# master with: snapshot token -name NAME, and the public key from master.pub:
+#   curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | \
+#     sudo DOPPLER_MASTER_URL=https://master.example.com:5443/config \
+#          DOPPLER_MASTER_PUBLIC_KEY=... DOPPLER_SYNC_TOKEN=... \
+#          [DOPPLER_MASTER_CA=/path/to/master-ca.crt] sh
 #
-# /etc/doppler (config, certificates, proxy.pac) is kept on reinstall.
+# Environment:
+#   DOPPLER_VERSION            release tag to install (default: latest)
+#   DOPPLER_REPO               GitHub repository to download releases from
+#                              (default: onnasoft/doppler)
+#   DOPPLER_MASTER_URL         makes this instance a replica of the master at
+#                              this snapshot URL (https://host:port/config)
+#   DOPPLER_MASTER_PUBLIC_KEY  the master's public key (required with the URL)
+#   DOPPLER_SYNC_TOKEN         this replica's token (required with the URL)
+#   DOPPLER_MASTER_CA          the master's CA certificate, copied to
+#                              /etc/doppler/master-ca.crt when the master uses a
+#                              private CA (optional)
+#
+# /etc/doppler (config, certificates, proxy.pac) is kept on reinstall. Run the
+# installer again without the DOPPLER_MASTER_* variables to keep the replica
+# settings already in the config.
 set -eu
 
 app=doppler
@@ -52,7 +69,7 @@ if [ -z "${DOPPLER_VERSION:-}" ] && [ -f "$script_dir/go.mod" ] &&
   command -v go >/dev/null 2>&1 || fail "go is required to build from source"
   (cd "$script_dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$stage/$app" .)
   cp "$script_dir/$app.service" "$script_dir/proxy.pac" "$stage/"
-  cp "$script_dir/scripts/gen-certs.sh" "$stage/scripts/"
+  cp "$script_dir/scripts/gen-certs.sh" "$script_dir/scripts/set-replica.sh" "$stage/scripts/"
   if [ -f "$script_dir/config.yml" ]; then
     cp "$script_dir/config.yml" "$stage/config.yml"
   else
@@ -109,6 +126,28 @@ if [ ! -f "$cert_dir/tls.crt" ] || [ ! -f "$cert_dir/tls.key" ]; then
   sh "$stage/scripts/gen-certs.sh" "$cert_dir"
 fi
 
+# Replica mode: the sync block of the config points at the master. Settings are
+# checked by set-replica.sh before anything in the config changes.
+replica=0
+if [ -n "${DOPPLER_MASTER_URL:-}" ]; then
+  replica=1
+  [ -f "$stage/scripts/set-replica.sh" ] ||
+    fail "this release does not include scripts/set-replica.sh; use a newer release for replicas"
+  [ -n "${DOPPLER_MASTER_PUBLIC_KEY:-}" ] || fail "DOPPLER_MASTER_PUBLIC_KEY is required with DOPPLER_MASTER_URL"
+  [ -n "${DOPPLER_SYNC_TOKEN:-}" ] || fail "DOPPLER_SYNC_TOKEN is required with DOPPLER_MASTER_URL"
+  if [ -n "${DOPPLER_MASTER_CA:-}" ]; then
+    [ -f "$DOPPLER_MASTER_CA" ] || fail "DOPPLER_MASTER_CA: no such file: $DOPPLER_MASTER_CA"
+    install -m 0644 "$DOPPLER_MASTER_CA" "$conf_dir/master-ca.crt"
+    DOPPLER_MASTER_CA=$conf_dir/master-ca.crt
+    export DOPPLER_MASTER_CA
+  fi
+  echo "Configuring replica of $DOPPLER_MASTER_URL..."
+  DOPPLER_MASTER_URL=$DOPPLER_MASTER_URL \
+    DOPPLER_MASTER_PUBLIC_KEY=$DOPPLER_MASTER_PUBLIC_KEY \
+    DOPPLER_SYNC_TOKEN=$DOPPLER_SYNC_TOKEN \
+    sh "$stage/scripts/set-replica.sh" "$conf_dir/config.yml"
+fi
+
 # Set a top-level key in the config file, replacing it if it exists.
 set_key() {
   if grep -q "^$1:" "$2"; then
@@ -137,6 +176,13 @@ if ! id -u "$app" >/dev/null 2>&1; then
     --disabled-login >/dev/null
 fi
 chown -R "$app": "$conf_dir"
+if [ "$replica" -eq 1 ]; then
+  # Where the replica keeps the last snapshot it accepted, so it can restart
+  # without the master.
+  mkdir -p /var/lib/$app
+  chown "$app": /var/lib/$app
+  chmod 0750 /var/lib/$app
+fi
 
 echo "Starting $app service..."
 systemctl daemon-reload
@@ -146,3 +192,6 @@ systemctl --no-pager status "$app" || true
 
 echo
 echo "$app is installed. Proxy PAC: https://<host>:5443/proxy.pac"
+if [ "$replica" -eq 1 ]; then
+  echo "Replica of $DOPPLER_MASTER_URL. Check it with: journalctl -u $app -n 20"
+fi

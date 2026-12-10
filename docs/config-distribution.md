@@ -1,6 +1,6 @@
 # Distribución de configuración
 
-Estado: **propuesta**. Aún no implementada.
+Estado: **implementada**, sin publicar en una release. Pendientes al final.
 
 ## Objetivo
 
@@ -10,39 +10,54 @@ Cada instancia responde por su cuenta. Ninguna réplica depende del master para 
 
 ## Principios
 
-1. **Una sola fuente de verdad.** Solo el master edita la configuración compartida. Su clave de firma es la raíz de confianza.
-2. **La copia no importa, la firma sí.** Una réplica acepta una configuración si está firmada por el master, sin importar de quién la obtuvo.
+1. **Una sola fuente de verdad.** Solo el master publica la configuración compartida. Su clave de firma es la raíz de confianza.
+2. **La copia no importa, la firma sí.** Una réplica acepta una configuración si está firmada por la clave que tiene fijada, sin importar de quién la obtuvo.
 3. **El servicio sigue vivo.** Una réplica que pierde todas sus fuentes conserva la última configuración aceptada.
-4. **Arranque seguro.** Una réplica sin configuración aceptada arranca con denegación total hasta sincronizar.
+4. **Arranque seguro.** Una réplica sin configuración aceptada niega todo hasta sincronizar.
 
 ## Modelo
 
-### Master
+### Instantánea
 
-- Mantiene la configuración compartida y la versión actual.
-- Publica una **instantánea firmada**:
+El master publica una instantánea firmada, como JSON:
 
 ```json
 {
   "version": 42,
   "issued_at": "2026-12-10T10:00:00Z",
-  "config": { "...": "configuración compartida" },
-  "key_next": null,
-  "signature": "<Ed25519 sobre version, issued_at, config y key_next>"
+  "config": "ACL:\n  default: block\n  ...",
+  "key_next": "<clave pública base64, solo en una rotación>",
+  "signature": "<Ed25519, base64>"
 }
 ```
 
-- Expone `GET /config` (última instantánea) y `GET /config/stream` (flujo de cambios).
+- `config` es el texto de la configuración compartida (YAML). Solo contiene los ajustes compartidos (ver más abajo).
+- `key_next` aparece solo en una rotación de clave (ver [Rotación](#rotación-de-la-clave-del-master)).
+- La firma cubre la versión, la fecha de emisión, el resumen SHA-256 de `config` y, si existe, `key_next`. Cambiar cualquiera de ellos invalida la firma.
+
+### Master
+
+- Publica la instantánea en el archivo `sync.snapshot_file` con `cmd/snapshot publish`. El comando calcula la versión siguiente, valida la configuración como lo haría una réplica y firma. Se niega a publicar una configuración inválida, una configuración sin cambios (salvo `-force`), o reemplazar un archivo que no es suyo.
+- Expone:
+  - `GET /config`: la instantánea actual.
+  - `GET /config/stream`: un evento `snapshot` al conectarse y otro cada vez que cambia la instantánea. Envía un comentario de keep-alive cada 30 s.
+- Si `sync.snapshot_file` está vacío, responde `404` en ambos. Una réplica que lo tiene como fuente sondea en lugar de usar el flujo.
+- Su lista `sync.replicas` guarda, por réplica, el hash SHA-256 de su token. Solo esas réplicas pueden leer.
 
 ### Réplica
 
-- Su configuración local (`config.yml`) contiene:
-  - `sync.sources`: URL del master y lista opcional de pares.
-  - `sync.public_key`: clave pública del master, fijada localmente.
-  - Los valores propios de la instancia: `addr`, `tls_addr`, `tls_cert`, `tls_key`, `public_host`, `pac_port`, `metrics_addr`.
-- Mantiene una conexión persistente a una fuente (`GET /config/stream`, Server-Sent Events sobre HTTPS). Si se cae, reconecta con espera creciente.
-- Al reconectar pide la versión actual, porque pudo perderse cambios.
-- Expone `GET /config` con su última instantánea aceptada, para que otras réplicas la obtengan.
+Su configuración local (`config.yml`) contiene:
+
+- `sync.sources`: URLs `https://…/config` del master o de otras réplicas, en orden de preferencia.
+- `sync.public_key`: clave pública del master, fijada localmente.
+- `sync.token`: token propio para leer la fuente.
+- `sync.ca_file`: certificado de la CA que firma el TLS de la fuente. Si se define, reemplaza los certificados del sistema para las fuentes.
+- `sync.poll_seconds`: intervalo de sondeo para fuentes sin flujo, de 1 a 3600 s. Por defecto 60.
+- `sync.state_file`: archivo con la última instantánea aceptada. Por defecto `/var/lib/doppler/snapshot.json`.
+- `sync.replicas`: opcional. Las réplicas que pueden copiar la instantánea de esta instancia.
+- Los valores propios de la instancia: `addr`, `tls_addr`, `tls_cert`, `tls_key`, `public_host`, `pac_port`, `metrics_addr`.
+
+Una réplica con `sync.sources` nunca usa el ACL ni los usuarios del archivo local para el tráfico. Solo usa los de la instantánea.
 
 ### Qué se comparte y qué no
 
@@ -50,66 +65,83 @@ Cada instancia responde por su cuenta. Ninguna réplica depende del master para 
 |---|---|
 | `ACL`, `auth.users` (hashes bcrypt), `auth.password`, `limit`, `idle_timeout`, `max_tunnel_seconds`, `max_connections`, `access_log`, `metrics_allow` | `addr`, `tls_addr`, `tls_cert`, `tls_key`, `public_host`, `pac_port`, `metrics_addr`, `sync.*` |
 
-Los certificados y claves TLS nunca viajan en la instantánea.
+Los certificados y claves TLS nunca viajan en la instantánea. `ACL.default` debe estar escrito explícitamente: un valor omitido haría que la política fallara abierta.
+
+### Réplica que sirve su copia
+
+Una réplica sirve en `GET /config` y `GET /config/stream` la última instantánea que aceptó, con las mismas reglas que el master. Así otras réplicas pueden sincronizarse con ella. Antes de aceptar cualquier instantánea responde `503`. Como la copia va firmada, el receptor la verifica con la clave del master, no con la de la réplica que se la dio.
 
 ## Reglas de aceptación
 
-Una réplica acepta una instantánea solo si se cumplen todas estas condiciones:
+Una réplica acepta una instantánea solo si se cumplen todas estas condiciones, en este orden:
 
-1. La firma es válida con la clave pública fijada, o con una clave certificada por ella (ver rotación).
-2. `version` es mayor que la última versión aceptada.
-3. La configuración pasa la misma validación que el arranque. Si no, se rechaza y se mantiene la anterior.
+1. La firma es válida con la clave que tiene fijada en ese momento (ver rotación).
+2. `version` es mayor que la última versión aceptada. Una versión igual o menor se descarta, aunque esté firmada.
+3. Si hay `key_next`, es una clave pública válida y distinta de la actual.
+4. La configuración pasa la validación de arranque.
+5. La instantánea se guarda en disco antes de hacerse activa. Si el guardado falla, se restaura la configuración anterior y la versión no avanza.
 
-Si varias fuentes ofrecen instantáneas, la réplica elige la de mayor versión válida.
+Si varias fuentes ofrecen instantáneas, se intenta cada una en orden y se acepta la primera que cumpla las reglas y sea más nueva que la aceptada.
 
 ## Persistencia
 
-La réplica guarda en disco la última instantánea aceptada (con su firma), por ejemplo en `/var/lib/doppler/config-state.json`. Al arrancar:
+La réplica guarda en `sync.state_file`, con permisos `0600` y escritura atómica:
 
-1. Si hay una instantánea guardada, la carga y la aplica.
-2. Si no hay ninguna, arranca con **denegación total**: `ACL.default: block` sin permisos, hasta sincronizar.
-3. Intenta conectarse a las fuentes en segundo plano.
+- `rotations`: las instantáneas aceptadas que anunciaron una clave nueva y que preceden a la actual, en orden.
+- `snapshot`: la última instantánea aceptada.
+
+El archivo **no contiene claves**. Al arrancar, la réplica parte de la clave de su configuración y acepta cada rotación en orden, con las mismas reglas. Luego verifica la instantánea guardada con la clave que resulta. Así un archivo solo puede restaurar una clave que el master firmó desde la clave fijada. Un archivo que no encadena se rechaza, y la réplica niega todo hasta sincronizar.
+
+Un archivo escrito antes de las rotaciones (la instantánea sola) también se lee.
+
+Al arrancar, la restauración ocurre antes de abrir los listeners.
 
 ## Tiempo real
 
-- La réplica se conecta al flujo de su fuente. El master envía un evento por cada versión nueva.
-- Si no hay conexión, la réplica reintenta con espera creciente (por ejemplo de 1 s hasta 60 s).
-- Como respaldo, sondea `GET /config` cada cierto intervalo (por ejemplo 5 minutos). Así una réplica se recupera aunque el flujo falle sin error visible.
+- La réplica sigue el flujo de la primera fuente que lo ofrezca. Al conectarse, recibe la versión actual y luego cada cambio.
+- Si una fuente responde `404` al flujo, se considera sin flujo y se sondea cada `sync.poll_seconds`.
+- Tras cerrarse la conexión, o si la fuente no responde, la réplica espera antes de reintentar: empieza en 1 s y se duplica hasta `sync.poll_seconds`, con un máximo de **1 hora**. Así, al volver el master, la réplica lo nota como mucho en `poll_seconds`. Si el flujo estuvo activo un minuto o entregó un cambio, reconecta en 1 s.
+- Al reconectar, el flujo reenvía la versión actual. Las versiones que la réplica ya tiene se descartan antes de verificarlas. Así una réplica no registra errores de firma por una versión que ya aceptó con la clave anterior.
+- Cada descarga tiene un tiempo límite de 15 s. Un flujo no tiene límite, porque el servidor lo quita solo para esa conexión.
 
 ## Caída del master
 
-- Las réplicas siguen con su última configuración aceptada.
-- Las réplicas se siguen sincronizando entre sí si tienen pares configurados.
-- El master se recupera restaurando su clave y su estado. Si pierde la clave, la rotación de emergencia se describe abajo.
+- Las réplicas siguen con su última configuración aceptada, y la conservan tras un reinicio.
+- Si ninguna fuente responde, la réplica reintenta con espera creciente. Sus métricas muestran la antigüedad de la última sincronización correcta.
+- Las réplicas pueden sincronizarse entre sí si tienen pares configurados.
+- El master no tiene failover. Si el master se pierde, no hay otro que publique cambios hasta que se restaure.
 
 ## Rotación de la clave del master
 
-La clave pública fijada en las réplicas no cambia. Para rotar:
+La clave pública fijada en las réplicas no cambia hasta que la réplica acepta una rotación. Procedimiento:
 
-1. El master genera un nuevo par de claves.
-2. Su siguiente instantánea incluye `key_next`: la nueva clave pública, firmada con la clave actual.
-3. Las réplicas que la reciben verifican la firma con la clave actual, aceptan `key_next` y la usan a partir de la siguiente versión.
+1. Generar un nuevo par de claves (`cmd/snapshot keygen`).
+2. Publicar una instantánea firmada con la clave **actual** y con `key_next` igual a la nueva clave pública (`publish -next`).
+3. Las réplicas que la aceptan cambian a la clave nueva. Desde la siguiente instantánea, el master firma con la clave nueva.
 
-Así la rotación viaja por el mismo canal firmado y no requiere actualizar las réplicas a mano.
+Una réplica que estuvo apagada durante el paso 2 no puede verificar las instantáneas siguientes, porque solo conoce la clave anterior. Mientras sigue corriendo, conserva su última copia. Tras un reinicio sin estado válido, niega todo. Para recuperarla hay que poner la clave nueva en `sync.public_key` y borrar su archivo de estado.
 
-Si la clave se pierde, no hay forma de firmar una rotación válida. Por eso la clave debe tener una copia de respaldo, fuera del servidor master.
+Si la clave actual se pierde, no hay forma de firmar una rotación válida. La clave debe tener una copia de respaldo fuera del servidor master.
 
 ## Seguridad
 
-- **Canal:** HTTPS. Las réplicas verifican el certificado del master y, además, la firma de cada instantánea.
-- **Autenticación del flujo:** cada réplica usa un token propio, emitido por el master, para conectarse a `/config/stream`. El token solo da acceso de lectura a la configuración compartida.
+- **Canal:** HTTPS. La réplica verifica el certificado del master y, además, la firma de cada instantánea.
+- **Lectura:** `GET /config` y `GET /config/stream` solo responden por TLS (`403` si no) y con un token listado en `sync.replicas` (`401` si no). La comparación del token es en tiempo constante. El master guarda solo el hash del token.
+- **Respuestas:** `Cache-Control: no-store`. La configuración contiene hashes de contraseñas.
 - **Pares:** una réplica acepta una instantánea de un par solo si la firma es válida. Un par comprometido no puede modificar la política, solo servir una copia antigua, y la regla de versión lo impide.
-- **Logs:** no registran contraseñas ni hashes. Solo versión, fuente y resultado de la sincronización.
+- **Estado en disco:** permisos `0600`, sin claves privadas ni claves públicas que no estén encadenadas.
+- **Clave privada del master:** archivo `0600`, solo en el master, con copia de respaldo fuera de él. El archivo de instantánea se escribe `0640`, con el dueño del archivo anterior o, si es nuevo, el del directorio (en una instalación, el usuario del servicio). Así el servicio lo puede leer aunque `publish` corra como root.
+- **Logs:** no registran contraseñas ni hashes. Solo versión, fuente y resultado.
 
 ## Observabilidad
 
-Métricas nuevas, por instancia:
+Las réplicas exponen en `/metrics` (solo si tienen `sync.sources`):
 
-- `doppler_config_version`: versión aceptada.
-- `doppler_config_age_seconds`: tiempo desde la última sincronización exitosa.
-- `doppler_config_sync_errors_total{reason}`: errores por tipo (firma inválida, versión antigua, validación fallida, fuente no disponible).
+- `doppler_config_version`: versión que está ejecutando. `0` antes de aceptar alguna.
+- `doppler_config_age_seconds`: segundos desde la última comprobación correcta de las fuentes (se aplicó una versión o ya estaba al día). Aparece tras la primera comprobación correcta desde el arranque.
+- `doppler_config_sync_errors_total{reason}`: `fetch`, `signature`, `invalid_config`, `save`, `restore`, `stream`.
 
-Una alerta sobre `doppler_config_age_seconds` permite detectar réplicas desactualizadas sin depender de que el master esté vivo.
+Una alerta sobre `doppler_config_age_seconds` permite detectar réplicas desactualizadas sin depender de que el master esté vivo. Una réplica que arranca con estado guardado y no puede contactar sus fuentes no tiene ese valor: una alerta de ausencia de métrica también la detecta.
 
 ## Fuera de alcance
 
@@ -117,8 +149,8 @@ Una alerta sobre `doppler_config_age_seconds` permite detectar réplicas desactu
 - Configuración por usuario o por réplica dentro de la instantánea compartida.
 - Interfaz web del administrador (se diseñará aparte, sobre esta base).
 
-## Pendiente de decidir
+## Pendiente
 
-- Intervalo de sondeo y de reconexión por defecto.
-- Formato y ubicación de la clave privada en el master (archivo con permisos restringidos, o un gestor de secretos).
-- Si `GET /config` de una réplica requiere el mismo token que el flujo.
+- Certificados generados con la versión anterior de `gen-certs.sh`: no traen `ca.crt`. El instalador no los regenera; hay que volver a generarlos.
+- La parada ordenada del master espera a los manejadores del flujo abiertos, así que tarda unos segundos si hay réplicas conectadas.
+- Probar `StateDirectory=doppler` en un systemd real. Solo se verificó la sintaxis del unit.

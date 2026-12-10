@@ -34,7 +34,7 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
               go build -trimpath -ldflags="-s -w" -o "$stage/doppler" .
             cp config.yml.example proxy.pac doppler.service "$stage/"
-            cp scripts/gen-certs.sh "$stage/scripts/"
+            cp scripts/gen-certs.sh scripts/set-replica.sh "$stage/scripts/"
             tar -C "$stage" -czf "dist/doppler-linux-$arch.tar.gz" .
             rm -rf "$stage"
           done

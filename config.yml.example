@@ -38,20 +38,21 @@ ACL:
   permit:
   block:
     - example.com
-# Replication (planned). A replica downloads signed snapshots from these URLs
-# and verifies them with the master's public key. Leave sources empty to run
-# standalone.
+# Replication. A replica downloads signed snapshots from these URLs and
+# verifies them with the master's public key. Leave sources empty to run
+# standalone. The installer writes this block for you when given
+# DOPPLER_MASTER_URL (see install.sh), or by hand with scripts/set-replica.sh.
 # sync:
 #   sources:
 #     - "https://master.example.com:5443/config"
-#   public_key: "<base64 public key from: snapshot keygen>"
+#   public_key: "<base64 public key from master.pub>"
+#   token: "<replica token from: snapshot token -name NAME>"
 #   poll_seconds: 60   # how often to poll a source with no stream (1 to 3600)
 #   state_file: "/var/lib/doppler/snapshot.json"   # last accepted snapshot, restored on restart
-#   token: "<replica token from: snapshot token -name NAME>"
-#   ca_file: "/etc/doppler/master-ca.crt"   # the master's ca.crt (from gen-certs.sh); trusted alone when set
+#   ca_file: "/etc/doppler/master-ca.crt"   # the master's CA certificate, when it is private
 #
 # On the master instead (serves GET /config over TLS to listed replicas):
 # sync:
-#   snapshot_file: "/etc/doppler/snapshot.json"   # written by: snapshot sign
+#   snapshot_file: "/etc/doppler/snapshot.json"   # written by: snapshot publish
 #   replicas:
 #     replica-a: "<sha-256 of the token, from: snapshot token -name replica-a>"

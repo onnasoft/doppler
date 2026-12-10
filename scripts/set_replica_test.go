@@ -1,0 +1,150 @@
+package scripts
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const (
+	testURL   = "https://master.example.com:5443/config"
+	testKey   = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	testToken = "Abc123_-Abc123_-Abc123_-Abc123_-"
+)
+
+func runSetReplica(t *testing.T, config string, env map[string]string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("sh", "set-replica.sh", config)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func validEnv() map[string]string {
+	return map[string]string{
+		"DOPPLER_MASTER_URL":        testURL,
+		"DOPPLER_MASTER_PUBLIC_KEY": testKey,
+		"DOPPLER_SYNC_TOKEN":        testToken,
+	}
+}
+
+func writeConfig(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(p, []byte(body), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestWritesSyncBlockForReplica(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\ntls_addr: \"\"\nACL:\n  default: block\n")
+	if out, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	body := read(t, p)
+	for _, want := range []string{
+		"sync:\n  sources:\n    - \"" + testURL + "\"",
+		"  public_key: \"" + testKey + "\"",
+		"  token: \"" + testToken + "\"",
+		"  state_file: \"/var/lib/doppler/snapshot.json\"",
+		"ACL:\n  default: block",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "ca_file") {
+		t.Fatal("ca_file written without DOPPLER_MASTER_CA")
+	}
+}
+
+func TestReplacesExistingSyncBlockAndKeepsOtherSettings(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\nsync:\n  sources:\n    - \"https://old.example.com:5443/config\"\n  public_key: \"OLD\"\n# a comment\nACL:\n  default: permit\n")
+	env := validEnv()
+	env["DOPPLER_MASTER_CA"] = "/etc/doppler/master-ca.crt"
+	if out, err := runSetReplica(t, p, env); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	body := read(t, p)
+	if strings.Contains(body, "old.example.com") || strings.Contains(body, "OLD") {
+		t.Fatalf("old sync block kept:\n%s", body)
+	}
+	if strings.Count(body, "sync:") != 1 {
+		t.Fatalf("sync block duplicated:\n%s", body)
+	}
+	if !strings.Contains(body, "ACL:\n  default: permit") {
+		t.Fatalf("settings after the sync block lost:\n%s", body)
+	}
+	if !strings.Contains(body, "  ca_file: \"/etc/doppler/master-ca.crt\"") {
+		t.Fatalf("ca_file missing:\n%s", body)
+	}
+}
+
+func TestRefusesMasterConfiguration(t *testing.T) {
+	master := "sync:\n  snapshot_file: \"/etc/doppler/snapshot.json\"\n  replicas:\n    replica-a: \"abc\"\n"
+	p := writeConfig(t, master)
+	out, err := runSetReplica(t, p, validEnv())
+	if err == nil || !strings.Contains(out, "sync.replicas") {
+		t.Fatalf("master configuration edited: %v %s", err, out)
+	}
+	if read(t, p) != master {
+		t.Fatal("file changed although it was refused")
+	}
+}
+
+func TestRejectsBadValuesAndLeavesFileAlone(t *testing.T) {
+	original := "addr: \":5000\"\n"
+	cases := map[string]map[string]string{
+		"http url":       {"DOPPLER_MASTER_URL": "http://master.example.com/config"},
+		"url injection":  {"DOPPLER_MASTER_URL": "https://a.example.com/config\"\n  evil: \"x"},
+		"short key":      {"DOPPLER_MASTER_PUBLIC_KEY": "abc="},
+		"quote in token": {"DOPPLER_SYNC_TOKEN": "abc\"def" + strings.Repeat("a", 40)},
+		"missing token":  {"DOPPLER_SYNC_TOKEN": ""},
+		"relative ca":    {"DOPPLER_MASTER_CA": "master-ca.crt"},
+		"space in state": {"DOPPLER_STATE_FILE": "/var/lib/doppler/a b.json"},
+	}
+	for name, override := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := writeConfig(t, original)
+			env := validEnv()
+			for k, v := range override {
+				env[k] = v
+			}
+			if out, err := runSetReplica(t, p, env); err == nil {
+				t.Fatalf("accepted; output %s", out)
+			}
+			if read(t, p) != original {
+				t.Fatal("file changed on a rejected value")
+			}
+		})
+	}
+}
+
+func TestIsIdempotent(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	if _, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatal(err)
+	}
+	first := read(t, p)
+	if _, err := runSetReplica(t, p, validEnv()); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, p) != first {
+		t.Fatalf("second run changed the file:\n%s", read(t, p))
+	}
+}

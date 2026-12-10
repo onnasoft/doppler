@@ -264,7 +264,7 @@ func (s *Syncer) Run(ctx context.Context) {
 		default:
 			wait = backoff
 			s.logf("sync: stream unavailable (%v); retrying in %s", err, wait)
-			backoff = nextBackoff(backoff)
+			backoff = nextBackoff(backoff, min(s.poll, maxInterval))
 		}
 
 		select {
@@ -300,11 +300,13 @@ func syncReason(err error, fallback string) string {
 	}
 }
 
-// nextBackoff doubles d and caps the result at maxInterval.
-func nextBackoff(d time.Duration) time.Duration {
+// nextBackoff doubles d and caps the result at limit. limit is the poll interval,
+// so a replica never waits longer to retry than it would to poll, and never longer
+// than maxInterval.
+func nextBackoff(d, limit time.Duration) time.Duration {
 	d *= 2
-	if d > maxInterval {
-		return maxInterval
+	if d > limit {
+		return limit
 	}
 	return d
 }

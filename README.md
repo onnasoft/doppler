@@ -326,6 +326,27 @@ Latest version: **v0.1.1** (see [all releases](https://github.com/onnasoft/doppl
 
 Existing `/etc/doppler/config.yml` is never overwritten. The installer only enables the TLS listener in it when `tls_addr` is empty.
 
+### Install as a replica
+
+A replica takes its shared configuration from a master and keeps serving if the master goes down. On the master, create the replica's token and note the master's public key:
+
+```sh
+go run ./cmd/snapshot token -name replica-a     # prints the token and a line for sync.replicas
+cat /etc/doppler/master/master.pub              # the master's public key
+```
+
+Then install the replica with the master's details:
+
+```sh
+curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.sh | \
+  sudo DOPPLER_MASTER_URL=https://master.example.com:5443/config \
+       DOPPLER_MASTER_PUBLIC_KEY='<master.pub>' \
+       DOPPLER_SYNC_TOKEN='<token>' \
+       DOPPLER_MASTER_CA=/path/to/master-ca.crt sh
+```
+
+`DOPPLER_MASTER_CA` is the master's `ca.crt` (from `gen-certs.sh`) and is needed only when the master's certificate is not from a public CA. The installer writes the `sync` block of `/etc/doppler/config.yml` and copies the CA to `/etc/doppler/master-ca.crt`. Running the installer again without the `DOPPLER_MASTER_*` variables keeps that block. To change the master, run it again with the new values; the block is replaced.
+
 ### Remove
 
 ```bash

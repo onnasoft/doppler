@@ -6,7 +6,6 @@ Documentation=https://github.com/onnasoft/doppler/blob/master/README.md
 [Service]
 Type=simple
 ExecStart=/usr/bin/doppler -c /etc/doppler/config.yml
-PIDFile=/run/redis/doppler.pid
 TimeoutStopSec=0
 Restart=always
 # Each tunnel uses two sockets; keep room above max_connections.
