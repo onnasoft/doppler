@@ -332,8 +332,10 @@ A replica takes its shared configuration from a master and keeps serving if the 
 
 ```sh
 go run ./cmd/snapshot token -name replica-a     # prints the token and a line for sync.replicas
-cat /etc/doppler/master/master.pub              # the master's public key
+cat /etc/doppler/master-k3/master.pub           # the key the master signs with now
 ```
+
+Use the key the master signs with today, not the one it had at its first install. After a key rotation the old key cannot follow the rotation history, because the history starts with the first snapshot published by this version (see [Rotating the master key](#rotating-the-master-key)). A replica with no state that pins an old key denies all traffic until it is given the current key.
 
 Then install the replica with the master's details:
 
@@ -653,7 +655,7 @@ Done, and checked in systemd containers unless noted:
 
 Not done:
 
-- [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations; install it with the current key
+- [ ] A replica with no state that pins a key from before the rotation history existed cannot follow older rotations. Install new replicas with the current key (see [Install as a replica](#install-as-a-replica))
 - [ ] Installer does not add `sync.replicas`, so a replica that serves copies must be set up by hand
 - [ ] Installer does not issue a certificate for the names replicas use; `gen-certs.sh` only covers `localhost` and `127.0.0.1`
 - [ ] Installations made before the `ca.crt` change need `gen-certs.sh` run again
