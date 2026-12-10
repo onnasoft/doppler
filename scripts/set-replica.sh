@@ -60,8 +60,10 @@ fi
 # Every value is written inside double quotes, so each one is checked against a
 # strict pattern first. Nothing that could end the quote or add a key gets in.
 if [ -n "$url" ]; then
-  printf '%s' "$url" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/config$' ||
-    fail "DOPPLER_MASTER_URL must look like https://host:port/config"
+  # A host name, an IPv4 address, or an IPv6 address in brackets, then an
+  # optional port and the /config path.
+  printf '%s' "$url" | grep -Eq '^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?/config$' ||
+    fail "DOPPLER_MASTER_URL must look like https://host:port/config, or https://[ipv6]:port/config"
   printf '%s' "$key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' ||
     fail "DOPPLER_MASTER_PUBLIC_KEY must be the 44-character base64 key from master.pub"
   printf '%s' "$token" | grep -Eq '^[A-Za-z0-9_-]{32,}$' ||

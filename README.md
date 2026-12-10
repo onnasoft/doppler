@@ -685,7 +685,8 @@ Not done:
 - [x] Installations made before the `ca.crt` change: the installer generates a new certificate and CA when it finds a `tls.crt` made by `gen-certs.sh` and no `ca.crt`. It does not touch a certificate it did not make, and prints a warning instead. Clients that trusted the old certificate, and replicas that need the new CA, must be updated. Tested in a clean container: the old install was regenerated and the PAC kept working over TLS, a foreign certificate was kept with a warning, and a current install was left unchanged
 - [x] Metrics are on after install, on loopback only (`127.0.0.1:9100`). Set `metrics_addr` to expose them to other machines
 - [x] The replica token can be read from a file (`DOPPLER_SYNC_TOKEN_FILE`), so it stays out of the command line and the shell history. Passing it as `DOPPLER_SYNC_TOKEN` still works, but then it is in the history
-- [ ] `set-replica.sh` does not accept IPv6 literals in the source URL
+- [x] `set-replica.sh` accepts IPv6 literals in the source URL, in brackets: `https://[2001:db8::1]:5444/config`
+- [ ] `DOPPLER_TLS_NAMES` does not take IPv6 addresses yet, so a certificate for an IPv6 master must be made by hand with that address in its subjectAltName
 - [ ] Test scripts for the container runs are not in the repository
 - [ ] Release-to-release test: the master in the tests was built from source, not from the release
 - [ ] Not tested: `max_failures` lockout on a replica, real browsers, load

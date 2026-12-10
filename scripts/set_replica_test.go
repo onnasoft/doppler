@@ -291,3 +291,35 @@ func TestGenCertsRefusesInvalidName(t *testing.T) {
 		t.Fatal("certificate written for an invalid name")
 	}
 }
+
+func TestAcceptsIPv6SourceURL(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	env := validEnv()
+	env["DOPPLER_MASTER_URL"] = "https://[2001:db8::1]:5444/config"
+	if out, err := runSetReplica(t, p, env); err != nil {
+		t.Fatalf("IPv6 URL refused: %v: %s", err, out)
+	}
+	if !strings.Contains(read(t, p), "    - \"https://[2001:db8::1]:5444/config\"") {
+		t.Fatalf("IPv6 URL not written:\n%s", read(t, p))
+	}
+}
+
+func TestRejectsMalformedIPv6SourceURL(t *testing.T) {
+	p := writeConfig(t, "addr: \":5000\"\n")
+	before := read(t, p)
+	for _, u := range []string{
+		"https://[2001:db8::1/config",         // missing bracket
+		"https://[2001:db8::1]\"x/config",     // quote in the host
+		"https://[]:5444/config",              // empty brackets
+		"https://[2001:db8::1]:5444/config/x", // extra path
+	} {
+		env := validEnv()
+		env["DOPPLER_MASTER_URL"] = u
+		if out, err := runSetReplica(t, p, env); err == nil {
+			t.Fatalf("%q accepted: %s", u, out)
+		}
+	}
+	if read(t, p) != before {
+		t.Fatal("file changed on a rejected URL")
+	}
+}
