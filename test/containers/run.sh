@@ -17,6 +17,9 @@
 #      network; under 1 % errors and p95 under 500 ms
 #   8. a real Chromium, trusting B's CA and using B as its HTTPS proxy, loads the
 #      target; a host outside the ACL does not load
+#   9. the Doppler Proxy extension, loaded in that Chromium, loads the target with
+#      its saved login, refuses a wrong password, and sets the proxy back to direct
+#      when disconnected (needs node 22 or later on the host)
 #
 # Everything the script starts is removed when it exits.
 #
@@ -38,11 +41,12 @@ M=doppler-e2e-master
 A=doppler-e2e-a
 B=doppler-e2e-b
 C=doppler-e2e-browser
+F=doppler-e2e-browser-fresh
 tmp=$(mktemp -d)
 fails=0
 
 cleanup() {
-  for n in $M $A $B $C; do docker rm -f "$n" >/dev/null 2>&1 || true; done
+  for n in $M $A $B $C $F; do docker rm -f "$n" >/dev/null 2>&1 || true; done
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -271,7 +275,7 @@ if [ "$3" -lt 500 ]; then pass "7d p95 under 500 ms ($3 ms)"; else fail "7d p95 
 
 # Browser: a real Chromium in its own container, using B as its HTTPS proxy and
 # trusting B's CA. The target page must load; a host outside the ACL must not.
-docker run -d --name $C --network $net --entrypoint sleep "$image" infinity >/dev/null
+docker run -d --name $C --network $net -p 127.0.0.1::9223 --entrypoint sleep "$image" infinity >/dev/null
 docker exec $B sh -c 'cat /etc/doppler/certs/ca.crt' > "$tmp/b-ca.crt"
 docker cp "$tmp/b-ca.crt" "$C:/tmp/b-ca.crt"
 docker exec $C sh -c 'mkdir -p $HOME/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password && certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n doppler -i /tmp/b-ca.crt'
@@ -281,6 +285,53 @@ browse() {
 }
 if browse "http://$M:8000/index.html" | grep -q "doppler load target"; then pass "8a Chromium loads the target through B"; else fail "8a Chromium loads the target through B"; fi
 if browse "http://other.test/" | grep -q "doppler load target"; then fail "8b Chromium does not reach a host outside the ACL"; else pass "8b Chromium does not reach a host outside the ACL"; fi
+
+# Extension: the Doppler Proxy extension in Chromium. It gets a PAC URL and a
+# login from the test; the checks run through DevTools from the host.
+# browser_start NAME starts Chromium with the extension in a container that
+# already trusts B's CA, and prints the host port of its DevTools endpoint.
+browser_start() {
+  docker cp "$repo/extension/chrome" "$1:/tmp/ext"
+  docker exec -d "$1" chromium --headless=new --no-sandbox --disable-gpu \
+    --remote-debugging-port=9222 --remote-debugging-address=0.0.0.0 --load-extension=/tmp/ext about:blank
+  # Chromium listens on 127.0.0.1 only, so socat forwards 9223 to it for the host.
+  docker exec -d "$1" socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222
+  for i in $(seq 30); do docker exec "$1" curl -s -o /dev/null http://127.0.0.1:9222/json/version && break; sleep 1; done
+  port=$(docker port "$1" 9223 | head -1)
+  echo "${port##*:}"
+}
+# cdp_check PORT [ONLYBAD]: runs extension-check.mjs against a browser.
+cdp_check() {
+  CDP=http://127.0.0.1:$1 PAC=https://$B:5443/proxy.pac USER=tester PASS="$pw" BADPASS=wrong-password \
+    GOOD="http://$M:8000/index.html" OTHER=http://other.test/ MARKER="doppler load target" ONLYBAD="${2:-}" \
+    node "$here/extension-check.mjs"
+}
+
+cat > "$tmp/shared-login.yml" <<EOF2
+ACL:
+  default: block
+  permit:
+    - "example.com"
+    - "$M"
+auth:
+  enabled: true
+  max_failures: 5
+  users:
+    tester: "$hash_pw"
+EOF2
+docker cp "$tmp/shared-login.yml" "$M:/tmp/shared.yml"
+docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+if wait_for $B "applied version 7 from" 120; then pass "9a B applied version 7 (login required)"; else fail "9a B applied version 7 (login required)"; fi
+# C runs the login, the ACL and the disconnect checks.
+cdp_port=$(browser_start $C)
+if cdp_check "$cdp_port"; then pass "9b extension: login, ACL and disconnect checks pass"; else fail "9b extension: login, ACL and disconnect checks pass"; fi
+
+# A fresh browser that only ever had the wrong password must refuse the target.
+docker run -d --name $F --network $net -p 127.0.0.1::9223 --entrypoint sleep "$image" infinity >/dev/null
+docker cp "$tmp/b-ca.crt" "$F:/tmp/b-ca.crt"
+docker exec $F sh -c 'mkdir -p $HOME/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password && certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n doppler -i /tmp/b-ca.crt'
+fresh_port=$(browser_start $F)
+if cdp_check "$fresh_port" 1; then pass "9c extension, fresh browser: a wrong password is refused"; else fail "9c extension, fresh browser: a wrong password is refused"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi

@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Doppler Proxy</title>
+  <style>
+    body { font: 13px system-ui, sans-serif; width: 300px; margin: 12px; }
+    label { display: block; margin-top: 8px; }
+    input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 4px; }
+    .row { display: flex; gap: 6px; margin-top: 12px; }
+    button { flex: 1; padding: 6px; }
+    #status { margin-top: 10px; color: #555; min-height: 1.2em; }
+    .warn { margin-top: 10px; font-size: 11px; color: #777; }
+  </style>
+</head>
+<body>
+  <label>PAC URL
+    <input id="pacUrl" type="text" placeholder="https://host:5443/proxy.pac">
+  </label>
+  <label>Username
+    <input id="username" type="text" autocomplete="username">
+  </label>
+  <label>Password
+    <input id="password" type="password" autocomplete="current-password">
+  </label>
+  <div class="row">
+    <button id="connect">Connect</button>
+    <button id="disconnect">Disconnect</button>
+  </div>
+  <div id="status"></div>
+  <p class="warn">The password is stored in this browser's extension storage, unencrypted. The proxy's TLS certificate must be trusted by Chrome.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
