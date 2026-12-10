@@ -4,7 +4,8 @@ FROM golang:1.26-bookworm AS go
 
 FROM jrei/systemd-debian:12
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl openssl ca-certificates \
+ && apt-get install -y --no-install-recommends curl openssl ca-certificates python3 \
+      chromium libnss3-tools \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH

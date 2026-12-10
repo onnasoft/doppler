@@ -13,6 +13,10 @@
 #   5. a version published after the rotation reaches A and B
 #   6. with auth on, B blocks an IP after max_failures bad logins (also for the
 #      correct password), and another IP is not blocked
+#   7. load: 1000 requests through B, 20 in parallel, to a target on the master's
+#      network; under 1 % errors and p95 under 500 ms
+#   8. a real Chromium, trusting B's CA and using B as its HTTPS proxy, loads the
+#      target; a host outside the ACL does not load
 #
 # Everything the script starts is removed when it exits.
 #
@@ -33,11 +37,12 @@ net=doppler-e2e-net
 M=doppler-e2e-master
 A=doppler-e2e-a
 B=doppler-e2e-b
+C=doppler-e2e-browser
 tmp=$(mktemp -d)
 fails=0
 
 cleanup() {
-  for n in $M $A $B; do docker rm -f "$n" >/dev/null 2>&1 || true; done
+  for n in $M $A $B $C; do docker rm -f "$n" >/dev/null 2>&1 || true; done
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -157,7 +162,7 @@ echo "Installing replica B..."
 docker exec $A sh -c 'cat /etc/doppler/certs/ca.crt' > "$tmp/a-ca.crt"
 docker cp "$tmp/a-ca.crt" "$B:/tmp/a-ca.crt"
 install_source $B DOPPLER_MASTER_URL=https://$A:5444/config DOPPLER_MASTER_PUBLIC_KEY="$pub" \
-  DOPPLER_SYNC_TOKEN_FILE=/tmp/token-b DOPPLER_MASTER_CA=/tmp/a-ca.crt || exit 1
+  DOPPLER_SYNC_TOKEN_FILE=/tmp/token-b DOPPLER_MASTER_CA=/tmp/a-ca.crt DOPPLER_TLS_NAMES=$B || exit 1
 
 echo "Checks"
 if wait_for $A "applied version 1 from" 120; then pass "1a A applied version 1"; else fail "1a A applied version 1"; fi
@@ -232,6 +237,50 @@ if [ "$blocked" != 200 ]; then pass "6c correct password from the blocked IP is 
 other=$(docker exec $M curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy-insecure \
   --proxy https://$B:5443 -U "tester:$pw" http://example.com/)
 if [ "$other" = 200 ]; then pass "6d correct password from another IP is accepted"; else fail "6d correct password from another IP is accepted (status $other)"; fi
+
+# Load: B proxies to a target on the master's network. Its ACL permits the
+# master by name. Auth is off in this version, so the load is not blocked.
+docker exec -d $M sh -c 'mkdir -p /srv/load && printf "doppler load target\n" > /srv/load/index.html && cd /srv/load && exec python3 -m http.server 8000 --bind 0.0.0.0'
+sleep 2
+cat > "$tmp/shared-target.yml" <<EOF2
+ACL:
+  default: block
+  permit:
+    - "example.com"
+    - "$M"
+EOF2
+docker cp "$tmp/shared-target.yml" "$M:/tmp/shared.yml"
+docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+if wait_for $B "applied version 6 from" 120; then pass "7a B applied version 6 (target permitted)"; else fail "7a B applied version 6 (target permitted)"; fi
+docker exec $B sh -c "curl -s -o /dev/null -w '%{http_code}' -x http://127.0.0.1:5000 --max-time 15 http://$M:8000/index.html" > "$tmp/probe" || true
+if [ "$(cat "$tmp/probe")" = 200 ]; then pass "7b B reaches the target through its proxy"; else fail "7b B reaches the target through its proxy (status $(cat "$tmp/probe"))"; fi
+
+load=$(docker exec $B sh -c "seq 1000 | xargs -P 20 -I{} curl -s -o /dev/null -w '%{http_code} %{time_total}\n' --max-time 10 -x http://127.0.0.1:5000 http://$M:8000/index.html")
+stats=$(printf '%s\n' "$load" | python3 -c '
+import sys, math
+rows = [l.split() for l in sys.stdin if l.strip()]
+times = sorted(float(r[1]) for r in rows)
+errors = sum(1 for r in rows if r[0] != "200")
+p95 = times[math.ceil(0.95 * len(times)) - 1] if times else 0
+print(len(rows), errors, round(p95 * 1000))
+')
+set -- $stats
+echo "load: $1 requests, $2 errors, p95 $3 ms (20 in parallel)"
+if [ "$1" = 1000 ] && [ $(( $2 * 100 )) -lt $1 ]; then pass "7c error rate under 1%"; else fail "7c error rate under 1% ($2 of $1)"; fi
+if [ "$3" -lt 500 ]; then pass "7d p95 under 500 ms ($3 ms)"; else fail "7d p95 under 500 ms ($3 ms)"; fi
+
+# Browser: a real Chromium in its own container, using B as its HTTPS proxy and
+# trusting B's CA. The target page must load; a host outside the ACL must not.
+docker run -d --name $C --network $net --entrypoint sleep "$image" infinity >/dev/null
+docker exec $B sh -c 'cat /etc/doppler/certs/ca.crt' > "$tmp/b-ca.crt"
+docker cp "$tmp/b-ca.crt" "$C:/tmp/b-ca.crt"
+docker exec $C sh -c 'mkdir -p $HOME/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password && certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n doppler -i /tmp/b-ca.crt'
+browse() {
+  docker exec $C chromium --headless --no-sandbox --disable-gpu --proxy-server="https://$B:5443" \
+    --dump-dom "$1" 2>/dev/null || true
+}
+if browse "http://$M:8000/index.html" | grep -q "doppler load target"; then pass "8a Chromium loads the target through B"; else fail "8a Chromium loads the target through B"; fi
+if browse "http://other.test/" | grep -q "doppler load target"; then fail "8b Chromium does not reach a host outside the ACL"; else pass "8b Chromium does not reach a host outside the ACL"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi

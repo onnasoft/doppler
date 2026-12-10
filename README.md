@@ -690,7 +690,7 @@ Not done:
 - [x] Test scripts for the container runs are in the repository: `test/containers/run.sh` (with `test/containers/Dockerfile`). It runs a master, replica A and replica B from the checkout and checks sync, policy, restore from disk, and rotation. Run it with `test/containers/run.sh`; it removes its containers when it exits
 - [x] Release-to-release test: `DOPPLER_TEST_RELEASE=v0.1.4 test/containers/run.sh` installs the master, replica A and replica B from that published release, and builds only the snapshot tool from the tag's source. Passed for `v0.1.4`; `v0.1.3` fails its first check because it has no `sync.listen`. Without the variable the containers run the checkout's build
 - [x] `max_failures` lockout on a replica: `test/containers/run.sh` (check 6) publishes auth to B, and B answers 407 to five bad logins from one IP, refuses the correct password from that IP, and still accepts it from another IP. The block is per instance and per client IP, so the other replicas do not share it
-- [ ] Not tested: real browsers, load
+- [x] Real browser and load, in `test/containers/run.sh` (checks 7 and 8). Load: 1000 requests through a replica's proxy, 20 in parallel, to a target on the master's network: 0 errors, p95 7 ms (the pass criteria are under 1 % errors and p95 under 500 ms). Browser: headless Chromium in its own container, trusting the replica's CA and using it as an HTTPS proxy, loads the target; a host outside the ACL does not load. This is a single-machine check in containers, not a capacity test: it does not show limits under sustained load or on a real network
 
 ## Future Improvements
 
