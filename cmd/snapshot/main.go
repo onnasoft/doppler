@@ -2,6 +2,7 @@
 // publishes and replicas verify.
 //
 //	go run ./cmd/snapshot keygen -dir /etc/doppler/master
+//	go run ./cmd/snapshot publish -key /etc/doppler/master/master.key -config config.yml -out /etc/doppler/snapshot.json
 //	go run ./cmd/snapshot sign -key /etc/doppler/master/master.key -config config.yml -version 42 -out snapshot.json
 //	go run ./cmd/snapshot sign -key old/master.key -next new/master.pub -config config.yml -version 43 -out snapshot.json   (key rotation)
 //	go run ./cmd/snapshot verify -pub /etc/doppler/master/master.pub -in snapshot.json
@@ -36,6 +37,8 @@ func main() {
 		err = keygen(os.Args[2:])
 	case "sign":
 		err = sign(os.Args[2:])
+	case "publish":
+		err = publish(os.Args[2:])
 	case "verify":
 		err = verify(os.Args[2:])
 	case "token":
@@ -50,7 +53,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: snapshot keygen -dir DIR | sign -key FILE -config FILE -version N [-next PUBFILE] [-out FILE] | verify -pub FILE -in FILE | token -name NAME")
+	fmt.Fprintln(os.Stderr, "usage: snapshot keygen -dir DIR | publish -key FILE -config FILE -out FILE [-version N] [-next PUBFILE] [-force] | sign -key FILE -config FILE -version N [-next PUBFILE] [-out FILE] | verify -pub FILE -in FILE | token -name NAME")
 	os.Exit(2)
 }
 

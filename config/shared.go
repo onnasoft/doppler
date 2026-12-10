@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"gopkg.in/yaml.v2"
 )
@@ -118,4 +119,19 @@ func Reset() {
 	defer activateMu.Unlock()
 	current.Store(nil)
 	sharedStarted = false
+}
+
+// ValidateShared checks a shared configuration document the way a replica would
+// check it before accepting it, without changing the running configuration. It
+// returns an error describing every problem, or nil if the document can be
+// published.
+func ValidateShared(doc []byte) error {
+	shared, err := ParseShared(doc)
+	if err != nil {
+		return err
+	}
+	if errs := Validate(withShared(defaults(), shared)); len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
 }

@@ -508,6 +508,23 @@ A master instance holds the shared configuration. Replica instances download it,
 - [x] Per-replica tokens for the stream: the same tokens and TLS-only rule as `GET /config`. Read-only: replicas can only read.
 - [x] Metrics: config version, age of the last sync, sync errors by reason (see [Metrics](#metrics)).
 
+### Publishing a configuration
+
+The master serves the file named by `sync.snapshot_file`. To publish a change, edit the shared configuration and run:
+
+```sh
+go run ./cmd/snapshot publish -key /etc/doppler/master/master.key \
+  -config config.yml -out /etc/doppler/snapshot.json
+```
+
+`publish` picks the next version (one more than the file holds), validates the configuration the way a replica does, signs it, and replaces the file atomically. It refuses to:
+
+- publish a configuration a replica would reject (for example, without an explicit `ACL.default`);
+- publish a configuration identical to the published one, unless `-force` is given;
+- replace a file that is not a snapshot, or that was signed by another key.
+
+Keep the snapshot file. Versions come from it: if it is deleted, the next publish starts again at version 1, and replicas refuse versions they have already passed. Use `-version N` only to set a higher number on purpose.
+
 ### Rotating the master key
 
 ```sh
