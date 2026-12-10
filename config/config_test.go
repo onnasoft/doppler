@@ -147,3 +147,24 @@ func TestValidateSync(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateSyncCAFile(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.pem")
+	if err := os.WriteFile(bad, []byte("not pem"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"missing ca_file":             filepath.Join(dir, "absent.pem"),
+		"ca_file without certificate": bad,
+	}
+	for name, ca := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := defaults()
+			c.Sync = Sync{Sources: []string{"https://master.example:5443/config"}, PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", PollSeconds: 60, CAFile: ca}
+			if !hasError(Validate(c), "sync.ca_file") {
+				t.Fatalf("expected a sync.ca_file error")
+			}
+		})
+	}
+}

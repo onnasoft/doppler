@@ -104,7 +104,11 @@ func main() {
 	// A replica keeps its shared configuration in step with its sources. Until
 	// the first snapshot is accepted it denies everything (see config.GetConfig).
 	if len(conf.Sync.Sources) > 0 {
-		syncer, err := replica.New(conf.Sync, &http.Client{Timeout: 15 * time.Second}, log.Printf)
+		client, err := replica.HTTPClient(conf.Sync)
+		if err != nil {
+			log.Fatal("invalid sync configuration: ", err)
+		}
+		syncer, err := replica.New(conf.Sync, client, log.Printf)
 		if err != nil {
 			log.Fatal("invalid sync configuration: ", err)
 		}

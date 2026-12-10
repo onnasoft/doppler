@@ -53,6 +53,10 @@ type Sync struct {
 	PollSeconds int `yaml:"poll_seconds"`
 	// Token is presented to a source as "Authorization: Bearer". Set on replicas.
 	Token string `yaml:"token"`
+	// CAFile is a PEM file with the certificate (or CA) of the master. When set,
+	// a replica trusts only the certificates in this file for its sources, so a
+	// self-signed master works without adding it to the system store.
+	CAFile string `yaml:"ca_file"`
 	// SnapshotFile is the signed snapshot this master serves on GET /config.
 	// Empty disables the endpoint. The file is read on each request, so a new
 	// snapshot is served as soon as it is written.

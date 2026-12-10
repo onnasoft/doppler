@@ -1,5 +1,6 @@
 #!/bin/sh
-# Generates a self-signed TLS certificate and key for local use.
+# Generates a self-signed TLS certificate and key for local use. The certificate
+# is its own trust anchor (CA:TRUE), so replicas can trust it with sync.ca_file.
 # Usage: sh scripts/gen-certs.sh [cert_dir]
 set -e
 
@@ -12,8 +13,8 @@ openssl req -x509 -newkey rsa:2048 -nodes \
   -days 365 \
   -subj "/O=Doppler/CN=localhost" \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-  -addext "basicConstraints=critical,CA:FALSE" \
-  -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" \
   -addext "extendedKeyUsage=serverAuth" 2>/dev/null
 
 chmod 600 "$cert_dir/tls.key"

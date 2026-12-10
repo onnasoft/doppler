@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/url"
@@ -105,6 +106,14 @@ func Validate(c Config) []string {
 		}
 		if c.Sync.PollSeconds < 1 {
 			add("sync.poll_seconds: must be at least 1 (got %d)", c.Sync.PollSeconds)
+		}
+		if c.Sync.CAFile != "" {
+			data, err := os.ReadFile(c.Sync.CAFile)
+			if err != nil {
+				add("sync.ca_file: %v", err)
+			} else if !x509.NewCertPool().AppendCertsFromPEM(data) {
+				add("sync.ca_file: no PEM certificate found in %s", c.Sync.CAFile)
+			}
 		}
 		for _, src := range c.Sync.Sources {
 			u, err := url.Parse(src)
