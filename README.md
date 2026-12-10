@@ -1,5 +1,7 @@
 # Doppler
 
+[![Latest release](https://img.shields.io/github/v/release/onnasoft/doppler?label=latest)](https://github.com/onnasoft/doppler/releases/latest)
+
 **A lightweight HTTP CONNECT proxy for controlled outbound network access.**
 
 Doppler is an HTTP CONNECT proxy written in Go that allows administrators to control outbound connections through configurable domain and IP-based access policies.
@@ -303,14 +305,16 @@ curl -fsSL https://github.com/onnasoft/doppler/releases/latest/download/install.
 To install a specific release, download its `install.sh` from that release and set `DOPPLER_VERSION`:
 
 ```bash
-curl -fsSL https://github.com/onnasoft/doppler/releases/download/v1.0.0/install.sh | sudo DOPPLER_VERSION=v1.0.0 sh
+curl -fsSL https://github.com/onnasoft/doppler/releases/download/v0.1.1/install.sh | sudo DOPPLER_VERSION=v0.1.1 sh
 ```
 
 The installer downloads the release archive for your architecture, checks it against `SHA256SUMS`, and installs it to `/usr/bin/doppler`. It creates `/etc/doppler/` with the configuration, a self-signed certificate in `/etc/doppler/certs/` (if missing), and `proxy.pac`. It creates the `doppler` system user, enables `doppler.service` at boot, and starts it.
 
 From a checkout of this repository, `sudo ./install.sh` builds the binary from the source instead. It uses the repository's `config.yml` for a first install if one exists, and `config.yml.example` otherwise.
 
-Releases are published by `.github/workflows/release.yml` for every `v*` tag. The release marked **Latest** is the default.
+Releases are published by `.github/workflows/release.yml` for every `v*` tag. The release marked **Latest** is the default, and it is the one `install.sh` downloads when no `DOPPLER_VERSION` is set.
+
+Latest version: **v0.1.1** (see [all releases](https://github.com/onnasoft/doppler/releases)). The badge at the top of this page always shows the current latest release.
 
 Existing `/etc/doppler/config.yml` is never overwritten. The installer only enables the TLS listener in it when `tls_addr` is empty.
 
