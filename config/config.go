@@ -41,6 +41,12 @@ type ACL struct {
 	// BlockSpecialRanges denies loopback, private, link-local and other reserved
 	// addresses unless they are explicitly permitted by IP or CIDR.
 	BlockSpecialRanges bool `yaml:"block_special_ranges"`
+	// Mode selects the intranet policy as one setting:
+	//   "vpn"       intranet addresses are always denied, even when permitted by
+	//               IP, CIDR or name, and block_special_ranges has no effect.
+	//   "intranet"  intranet addresses follow the normal ACL (no special-range denial).
+	//   ""          the legacy behaviour: block_special_ranges decides.
+	Mode string `yaml:"mode"`
 }
 
 // Sync makes this instance a replica of a shared configuration. Sources are

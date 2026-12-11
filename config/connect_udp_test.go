@@ -46,3 +46,18 @@ func TestConnectUDPRejectsBadAddress(t *testing.T) {
 		t.Errorf("address without a port not reported: %v", errs)
 	}
 }
+
+func TestACLModeValues(t *testing.T) {
+	for _, mode := range []string{"", "vpn", "intranet", "VPN"} {
+		c := base()
+		c.ACL.Mode = mode
+		if errs := Validate(c); len(errs) > 0 {
+			t.Errorf("mode %q rejected: %v", mode, errs)
+		}
+	}
+	c := base()
+	c.ACL.Mode = "lan"
+	if !errorsContain(Validate(c), "ACL.mode") {
+		t.Error("unknown mode not reported")
+	}
+}

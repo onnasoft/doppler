@@ -15,6 +15,7 @@ import (
 	"github.com/onnasoft/doppler/config"
 	"github.com/onnasoft/doppler/handler"
 	"github.com/onnasoft/doppler/internal/replica"
+	"github.com/onnasoft/doppler/internal/utils"
 	"github.com/onnasoft/doppler/server"
 )
 
@@ -30,6 +31,11 @@ func main() {
 	}
 	if errs := config.Validate(conf); len(errs) > 0 {
 		log.Fatalf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
+	}
+	if strings.EqualFold(conf.ACL.Mode, "vpn") {
+		for _, e := range utils.SpecialPermits(conf.ACL.Permit) {
+			log.Printf("ACL.mode is vpn: permit %q is an intranet address and has no effect", e)
+		}
 	}
 	// stop is cancelled on SIGINT or SIGTERM and stops the background work.
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

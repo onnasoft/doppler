@@ -4,6 +4,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/onnasoft/doppler/config"
 )
 
 func IsRequestToProxy(req *http.Request) (bool, string) {
@@ -74,6 +76,41 @@ type Decision struct {
 //  5. A resolved address on the permit list allows.
 //  6. Anything else follows defaultPolicy.
 func Decide(host string, permitList, blockList []string, defaultPolicy string, blockSpecial bool) Decision {
+	return decide(host, permitList, blockList, defaultPolicy, blockSpecial, false)
+}
+
+// DecideACL applies the ACL from the configuration, including ACL.mode. In vpn
+// mode a special-purpose address is denied before any permit is considered.
+func DecideACL(host string, acl config.ACL) Decision {
+	switch strings.ToLower(acl.Mode) {
+	case "vpn":
+		return decide(host, acl.Permit, acl.Block, acl.Default, true, true)
+	case "intranet":
+		return decide(host, acl.Permit, acl.Block, acl.Default, false, false)
+	default:
+		return decide(host, acl.Permit, acl.Block, acl.Default, acl.BlockSpecialRanges, false)
+	}
+}
+
+// SpecialPermits returns the entries of permitList that name a special-purpose
+// address or range. In vpn mode these entries have no effect; main logs them.
+func SpecialPermits(permitList []string) []string {
+	var out []string
+	for _, e := range permitList {
+		if ip := net.ParseIP(e); ip != nil && isSpecial(ip) {
+			out = append(out, e)
+			continue
+		}
+		if _, n, err := net.ParseCIDR(e); err == nil {
+			if isSpecial(n.IP) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+func decide(host string, permitList, blockList []string, defaultPolicy string, blockSpecial, strict bool) Decision {
 	if matchName(host, blockList) {
 		return Decision{Reason: ReasonBlockName}
 	}
@@ -90,6 +127,14 @@ func Decide(host string, permitList, blockList []string, defaultPolicy string, b
 	for _, ip := range ips {
 		if matchIP(ip, blockList) {
 			return Decision{Reason: ReasonBlockAddress, IPs: ips}
+		}
+	}
+	// Strict (vpn) mode: no permit, by name or by address, reaches an intranet address.
+	if strict {
+		for _, ip := range ips {
+			if isSpecial(ip) {
+				return Decision{Reason: ReasonSpecialRange, IPs: ips}
+			}
 		}
 	}
 	if matchName(host, permitList) {

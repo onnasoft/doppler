@@ -74,6 +74,11 @@ func validate(c Config, shared bool) []string {
 		}
 	}
 
+	switch m := strings.ToLower(c.ACL.Mode); m {
+	case "", "vpn", "intranet":
+	default:
+		add("ACL.mode: must be \"vpn\", \"intranet\" or empty (got %q)", c.ACL.Mode)
+	}
 	if d := strings.ToLower(c.ACL.Default); d != "permit" && d != "block" {
 		add("ACL.default: must be \"permit\" or \"block\" (got %q)", c.ACL.Default)
 	}

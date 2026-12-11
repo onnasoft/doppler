@@ -22,6 +22,7 @@
 #      when disconnected (needs node 22 or later on the host)
 #  10. Firefox ESR, through Marionette, runs the same extension checks, plus a
 #      fresh profile with the wrong password and the settings page's permission notice
+#  12. with ACL.mode vpn, a private address is refused even when its name is permitted
 #  11. CONNECT-UDP over HTTP/3 on B's UDP 443: a datagram reaches a UDP echo on the
 #      master and comes back; a host outside the ACL gets 403; no or a wrong
 #      password gets 407
@@ -405,6 +406,33 @@ if ff_run $FF ""; then pass "10a extension in Firefox: login, ACL and disconnect
 if ff_run $FFF 1; then pass "10b extension in fresh Firefox: a wrong password is refused"; else fail "10b extension in fresh Firefox: a wrong password is refused"; fi
 # Without the private-window permission, Firefox refuses the proxy change, and the settings page must say how to fix it.
 if ff_run $FFW "" 1; then pass "10c without the private-window permission, the settings page shows the steps"; else fail "10c without the private-window permission, the settings page shows the steps"; fi
+
+# Intranet: with ACL.mode vpn, B refuses the master even though the master's
+# name is permitted. The master is on the test network, so its address is private.
+cat > "$tmp/shared-vpn.yml" <<EOF2
+ACL:
+  default: block
+  mode: vpn
+  permit:
+    - "example.com"
+    - "$M"
+auth:
+  enabled: true
+  max_failures: 5
+  users:
+    tester: "$hash_pw"
+EOF2
+docker cp "$tmp/shared-vpn.yml" "$M:/tmp/shared.yml"
+docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
+if wait_for $B "applied version 8 from" 120; then pass "12a B applied version 8 (mode vpn)"; else fail "12a B applied version 8 (mode vpn)"; fi
+vpn_intranet=$(docker exec $B curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+  --proxy https://127.0.0.1:5443 --proxy-cacert /etc/doppler/certs/ca.crt \
+  -U "tester:$pw" "http://$M:8000/index.html")
+if [ "$vpn_intranet" = 403 ]; then pass "12b vpn mode: the master (private address) is refused although its name is permitted"; else fail "12b vpn mode: the master (private address) is refused although its name is permitted (status $vpn_intranet)"; fi
+out=$(udp_check "$M:9999" "tester:$pw" || true)
+if printf '%s\n' "$out" | grep -q "status=403"; then pass "12c vpn mode: CONNECT-UDP to the private address is refused (403)"; else fail "12c vpn mode: CONNECT-UDP to the private address is refused (403) ($out)"; fi
+vpn_public=$(proxy_code $B "$pw")
+if [ "$vpn_public" = 200 ]; then pass "12d vpn mode: a public destination is still allowed (200)"; else fail "12d vpn mode: a public destination is still allowed (status $vpn_public)"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi

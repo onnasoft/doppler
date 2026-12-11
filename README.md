@@ -110,6 +110,22 @@ With `block_special_ranges: true` (the default), addresses that are not meant to
 
 A special address is allowed only when it is explicitly permitted by IP or CIDR (for example `permit: [127.0.0.1]`), or when the name it belongs to is explicitly permitted. Set `block_special_ranges: false` to turn this off.
 
+### Intranet mode
+
+`ACL.mode` is the single setting that decides whether intranet addresses (private, loopback, link-local and other special-purpose ranges) can be reached:
+
+```yaml
+ACL:
+  default: permit
+  mode: vpn        # or "intranet", or leave empty
+```
+
+- **`vpn`**: a special-purpose address is always denied, even when it is permitted by IP, CIDR or name. `block_special_ranges` has no effect. Use this when the node is sold as a VPN.
+- **`intranet`**: special-purpose addresses follow the normal ACL. They are reachable when the policy allows them.
+- **empty** (default): the legacy behaviour, controlled by `block_special_ranges` (default `true`).
+
+`mode` is part of the ACL, so a replica follows the master's mode, and a `vpn` replica denies intranet addresses even if the master's permit list names one. At startup, a `vpn` node logs each permit entry that names an intranet address, because that entry has no effect.
+
 ### Policy evaluation
 
 Rules are evaluated in this order. The first matching step decides:
