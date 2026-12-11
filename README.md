@@ -173,7 +173,7 @@ For CONNECT tunnels and WebSocket connections, Doppler:
 - **Closes both sockets** when the tunnel ends, so a closed client also closes the destination connection, and the other way around.
 - **Half-closes** when one side finishes sending: the peer sees EOF but can still send its reply.
 - **Closes idle tunnels** after `idle_timeout` seconds with no traffic (default 300; `0` disables this).
-- **Applies `limit` (KB/s) to each direction.** Traffic in both directions is throttled.
+- **Applies `limit` (KB/s) to each direction, per user.** All of a user's tunnels share the rate: two downloads together get the limit, not each one. Without a login, the client IP is the identity.
 - **Connects only to the addresses the ACL approved** (see "Policy evaluation").
 - **Does not use DNS TTL:** the decision is taken per request from the DNS answer at that moment. Doppler creates no firewall rules and keeps no address allowed or blocked after the request ends.
 - **Does not reuse destination connections:** each CONNECT tunnel, and each forwarded HTTP request, opens its own connection to the destination, and closes it when the request ends. Nothing is pooled, so a connection approved for one request is never reused for another.
@@ -246,7 +246,7 @@ Metrics are kept in memory and reset when the service restarts. They are updated
 | `max_connections` | 1024 | Concurrent proxied connections (tunnels and forwarded requests). Extra requests get `503`. `0` = no limit. |
 | `idle_timeout` | 300 s | Tunnels with no traffic for this long are closed. Also limits idle keep-alive connections on the HTTP server. `0` = never. |
 | `max_tunnel_seconds` | 0 | Closes a tunnel after this long, even if it is active. `0` = no limit. |
-| `limit` | 5000 KB/s | Throughput per direction for tunnels. |
+| `limit` | 0 | Throughput per direction, in KB/s, shared by all of one user's tunnels (or by the client IP when there is no login). `0` = no limit. |
 | `max_header_bytes` | 16384 | Maximum request header size. `0` = Go default (1 MB). |
 | `dial_timeout` | 10 s | How long to wait for a destination to accept the connection. |
 | `auth.max_failures` and related | 5 / 15 min | Failed logins per IP before a temporary block. |

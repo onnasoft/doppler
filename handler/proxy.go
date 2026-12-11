@@ -311,7 +311,9 @@ func (h *Proxy) handleWebSocket(w http.ResponseWriter, req *http.Request, ips []
 		ev.Status = http.StatusSwitchingProtocols
 	}
 	h.Logger.RegisterWithLevel(utils.INFO, hostPort, "WEBSOCKET", 0)
-	up, down := utils.Relay(clientConn, targetConn, idleTimeout(conf), conf.Limit, maxTunnel(conf))
+	th, release := utils.AcquireThrottle(throttleKey(ev, req), conf.Limit)
+	defer release()
+	up, down := utils.Relay(clientConn, targetConn, idleTimeout(conf), th, maxTunnel(conf))
 	if ev != nil {
 		ev.BytesUp, ev.BytesDown = up, down
 	}
@@ -403,7 +405,9 @@ func (h *Proxy) HandleConnect(w http.ResponseWriter, req *http.Request, ev *util
 		ev.Status = http.StatusOK
 	}
 	h.Logger.RegisterWithLevel(utils.INFO, req.Host, "CONNECT", http.StatusOK)
-	up, down := utils.Relay(clientConn, destConn, idleTimeout(conf), conf.Limit, maxTunnel(conf)) // limit in KB/s
+	th, release := utils.AcquireThrottle(throttleKey(ev, req), conf.Limit)
+	defer release()
+	up, down := utils.Relay(clientConn, destConn, idleTimeout(conf), th, maxTunnel(conf))
 	if ev != nil {
 		ev.BytesUp, ev.BytesDown = up, down
 	}
@@ -415,6 +419,15 @@ func idleTimeout(conf config.Config) time.Duration {
 }
 
 // maxTunnel converts the configured max_tunnel_seconds to a duration.
+// throttleKey names the identity that shares a bandwidth limit: the logged-in
+// user, or the client IP when there is no login.
+func throttleKey(ev *utils.AccessEvent, req *http.Request) string {
+	if ev != nil && ev.User != "" {
+		return "user:" + ev.User
+	}
+	return "ip:" + clientIP(req)
+}
+
 func maxTunnel(conf config.Config) time.Duration {
 	return time.Duration(conf.MaxTunnelSeconds) * time.Second
 }

@@ -9,7 +9,7 @@ logger: false
 access_log: true
 # metrics_addr: ":9100"        # separate listener for /metrics; empty = disabled. The installer sets 127.0.0.1:9100
 # metrics_allow: ["10.0.0.0/8"]  # IPs or CIDR ranges allowed to scrape; empty = any client   # one structured JSON line per proxied request, on stdout
-limit: 5000 # in KB/s
+limit: 0 # KB/s per direction, shared by all of one user's tunnels; 0 = no limit
 read_timeout: 30
 idle_timeout: 300 # seconds without traffic before a tunnel is closed; 0 = never
 max_connections: 1024    # concurrent proxied connections; extra requests get 503; 0 = no limit

@@ -130,10 +130,12 @@ func (u *UDPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Logger.RegisterWithLevel(utils.INFO, pr.Target, "CONNECT-UDP", http.StatusOK)
 
 	str := fw.HTTPStream()
+	th, release := utils.AcquireThrottle(throttleKey(ev, r), conf.Limit)
+	defer release()
 	lim := udpLimits{
-		idle:    idleTimeout(conf),
-		maxTime: maxTunnel(conf),
-		limitKB: conf.Limit,
+		idle:     idleTimeout(conf),
+		maxTime:  maxTunnel(conf),
+		throttle: th,
 	}
 	counts := relayUDP(u.ctx, str, conn, lim)
 	ev.BytesUp, ev.BytesDown = counts.up, counts.down

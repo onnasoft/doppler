@@ -157,7 +157,7 @@ func PACFile() string {
 func defaults() Config {
 	return Config{
 		Addr:           ":4080",
-		Limit:          10,
+		Limit:          0,
 		Logger:         true,
 		ReadTimeout:    30,
 		WriteTimeout:   120,

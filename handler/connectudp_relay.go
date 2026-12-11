@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/onnasoft/doppler/internal/utils"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/quic-go/quicvarint"
 )
@@ -16,12 +17,13 @@ import (
 // limit masque-go applies.
 const maxUDPPayload = 1500
 
-// udpLimits are the per-tunnel limits. They are the same settings that apply
-// to TCP tunnels: a zero value disables that limit.
+// udpLimits are the limits of one flow. They are the same settings that apply
+// to TCP tunnels: a zero value disables that limit. The throttle is shared
+// with the identity's other tunnels, and may be nil.
 type udpLimits struct {
-	idle    time.Duration // close the flow after this long without traffic
-	maxTime time.Duration // close the flow after this long, whatever its traffic
-	limitKB int64         // per-direction rate in KB/s
+	idle     time.Duration // close the flow after this long without traffic
+	maxTime  time.Duration // close the flow after this long, whatever its traffic
+	throttle *utils.Throttle
 }
 
 // udpCounts reports the payload bytes relayed in each direction.
@@ -98,7 +100,7 @@ func relayUDP(ctx context.Context, str *http3.Stream, conn *net.UDPConn, lim udp
 			if len(payload) > maxUDPPayload {
 				continue
 			}
-			pace(len(payload), lim.limitKB)
+			lim.throttle.WaitUp(len(payload))
 			if _, err := conn.Write(payload); err != nil {
 				return
 			}
@@ -122,7 +124,7 @@ func relayUDP(ctx context.Context, str *http3.Stream, conn *net.UDPConn, lim udp
 			if n > maxUDPPayload {
 				continue
 			}
-			pace(n, lim.limitKB)
+			lim.throttle.WaitDown(n)
 			if err := str.SendDatagram(buf[:1+n]); err != nil {
 				return
 			}
@@ -145,12 +147,4 @@ func relayUDP(ctx context.Context, str *http3.Stream, conn *net.UDPConn, lim udp
 	counts.up = up.Load()
 	counts.down = down.Load()
 	return counts
-}
-
-// pace holds the average rate of one direction, as the TCP relay does: n bytes
-// take n/rate seconds before they are sent.
-func pace(n int, limitKB int64) {
-	if limitKB > 0 && n > 0 {
-		time.Sleep(time.Duration(n) * time.Second / time.Duration(limitKB*1024))
-	}
 }
