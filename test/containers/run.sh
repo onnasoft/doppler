@@ -22,10 +22,10 @@
 #      when disconnected (needs node 22 or later on the host)
 #  10. Firefox ESR, through Marionette, runs the same extension checks, plus a
 #      fresh profile with the wrong password and the settings page's permission notice
-#  12. with ACL.mode vpn, a private address is refused even when its name is permitted
 #  11. CONNECT-UDP over HTTP/3 on B's UDP 443: a datagram reaches a UDP echo on the
 #      master and comes back; a host outside the ACL gets 403; no or a wrong
 #      password gets 407
+#  12. with ACL.mode vpn, a private address is refused even when its name is permitted
 #
 # Everything the script starts is removed when it exits.
 #

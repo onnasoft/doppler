@@ -34,6 +34,7 @@ auth:
   users: {}
 ACL:
   # Deny loopback, private, link-local and reserved addresses unless permitted by IP/CIDR.
+  mode: ""                  # "vpn": intranet always denied; "intranet": follow the ACL; "": block_special_ranges decides
   block_special_ranges: true
   default: permit
   permit:
