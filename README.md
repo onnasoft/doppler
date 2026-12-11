@@ -610,7 +610,7 @@ The `:authority` of each request must match the template host and port, as RFC 9
 
 ### Client
 
-Browsers do not use CONNECT-UDP as a proxy for general traffic, so the client is a native program. The planned Linux client uses `quic-go` with `masque-go`. The sample client in `masque-go/cmd/client` shows the request flow.
+Browsers do not use CONNECT-UDP as a proxy for general traffic, so the client is a native program. The Linux client for the VPN is in the `doppler-vpn` repository; it uses CONNECT-IP (see below).
 
 ### Checklist
 
@@ -624,6 +624,75 @@ Browsers do not use CONNECT-UDP as a proxy for general traffic, so the client is
 - [ ] Ship the systemd drop-in for CAP_NET_BIND_SERVICE in the install steps for CONNECT-UDP nodes
 - [x] Idle timeout, `max_tunnel_seconds`, rate limit and byte counts for UDP
 - [ ] ACME certificates
+
+## CONNECT-IP: the VPN
+
+CONNECT-IP (RFC 9484) carries whole IP packets over HTTP/3, so a client can send all its IPv4 traffic through the server. It runs on the same listener as CONNECT-UDP (`connect_udp_addr`), at `/.well-known/masque/ip/`. It is enabled by `connect_ip_pool`.
+
+The Linux client is in the `doppler-vpn` repository, with its own README and end-to-end test.
+
+### Configuration
+
+```yaml
+connect_udp_addr: "0.0.0.0:443"     # shared with CONNECT-UDP
+public_host: "vpn.example.com"
+tls_cert: /etc/doppler/certs/fullchain.pem
+tls_key: /etc/doppler/certs/privkey.pem
+connect_ip_pool: "10.66.0.0/24"     # addresses given to clients
+tun_name: doppler0                  # the TUN device that carries the packets
+```
+
+- `connect_ip_pool` is an IPv4 prefix of `/30` or larger. Its first address is the server's own address on the TUN device; clients get the ones after it.
+- The ACL, the `vpn` mode, the auth users and `limit` apply to CONNECT-IP exactly as to the other proxies. The ACL is checked on each packet's destination. Packets to a denied destination never reach the TUN device.
+- `limit` is shared by all of a user's connections, as described above.
+
+### Operator setup on the host
+
+Doppler creates the TUN device, but the host must route and translate its traffic. Run these once (the example uses `10.66.0.0/24` and `eth0`):
+
+```sh
+# Let the kernel create the TUN device and give it the server's address.
+# Doppler needs CAP_NET_ADMIN to create the device; see the systemd note below.
+ip addr add 10.66.0.1/24 dev doppler0
+ip link set doppler0 up
+
+# Forward between the tunnel and the network, and translate the clients' addresses.
+sysctl -w net.ipv4.ip_forward=1
+nft add table ip nat
+nft add chain ip nat post '{ type nat hook postrouting priority 100 ; }'
+nft add rule ip nat post ip saddr 10.66.0.0/24 oifname eth0 masquerade
+```
+
+If Doppler cannot open the TUN device, it does not start, and the log says why. The systemd unit therefore needs `CAP_NET_ADMIN` in addition to `CAP_NET_BIND_SERVICE`:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN
+```
+
+The address and the NAT rules do not survive a reboot unless they are made persistent (for example with a systemd-networkd `.network` file and an nftables configuration file).
+
+### Behaviour
+
+- The proxy decrements the TTL of each packet it delivers, as a forwarding hop should. The rest of the packet is unchanged.
+- The access log records each session as `connect-ip` with the user, the assigned address in `resolved`, and the bytes in each direction.
+- IPv6 packets are dropped: CONNECT-IP here is IPv4 only.
+- Packets whose source is not the client's assigned address are dropped by the library.
+
+### Tests
+
+- `handler/connectip_test.go`: address assignment, relay in both directions, denied destinations dropped, vpn mode denying intranet even when permitted, and authentication. They use a fake TUN device.
+- The end-to-end test in `doppler-vpn/test/e2e/run.sh` runs the real TUN devices, NAT and client.
+
+### Checklist
+
+- [x] `connect_ip_pool` and `tun_name` in config and validation
+- [x] CONNECT-IP handler: auth, ACL per packet, address pool, relay both ways, access log, limit per user
+- [x] Go tests with a fake TUN device
+- [x] End-to-end test in containers (real TUN, NAT, ACL, route restore) in the `doppler-vpn` repository
+- [ ] systemd unit and install steps for `CAP_NET_ADMIN` and the NAT rules
+- [ ] IPv6, and DNS configuration from the server
 
 ## Technology Stack
 

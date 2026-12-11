@@ -101,11 +101,20 @@ type Config struct {
 	// QUIC, RFC 9298). Empty disables it. Requires public_host, tls_cert and tls_key.
 	// Changing it needs a restart.
 	ConnectUDPAddr string `yaml:"connect_udp_addr"`
-	PACPort        int    `yaml:"pac_port"` // port written into proxy.pac; 0 = the port of tls_addr
-	Logger         bool   `yaml:"logger"`
-	ReadTimeout    int    `yaml:"read_timeout"`
-	WriteTimeout   int    `yaml:"write_timeout"`
-	IdleTimeout    int    `yaml:"idle_timeout"` // seconds without traffic before a tunnel is closed; 0 disables
+
+	// ConnectIPPool is the IPv4 range clients of CONNECT-IP (RFC 9484) get their
+	// addresses from, for example "10.66.0.0/24". Empty disables CONNECT-IP. It is
+	// served on connect_udp_addr. The first address of the range is the server's
+	// own address on the TUN device, so clients get the ones after it.
+	ConnectIPPool string `yaml:"connect_ip_pool"`
+	// TunName is the TUN interface that carries CONNECT-IP packets. The operator
+	// configures its address and routes. Requires CAP_NET_ADMIN.
+	TunName      string `yaml:"tun_name"`
+	PACPort      int    `yaml:"pac_port"` // port written into proxy.pac; 0 = the port of tls_addr
+	Logger       bool   `yaml:"logger"`
+	ReadTimeout  int    `yaml:"read_timeout"`
+	WriteTimeout int    `yaml:"write_timeout"`
+	IdleTimeout  int    `yaml:"idle_timeout"` // seconds without traffic before a tunnel is closed; 0 disables
 	// MaxConnections caps concurrent proxied connections (tunnels and forwarded
 	// requests). Extra requests get 503. 0 means no limit.
 	MaxConnections int `yaml:"max_connections"`
@@ -158,6 +167,7 @@ func defaults() Config {
 	return Config{
 		Addr:           ":4080",
 		Limit:          0,
+		TunName:        "doppler0",
 		Logger:         true,
 		ReadTimeout:    30,
 		WriteTimeout:   120,

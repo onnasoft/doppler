@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -111,6 +112,23 @@ func validate(c Config, shared bool) []string {
 	}
 	if c.PublicHost != "" && (strings.Contains(c.PublicHost, "/") || strings.ContainsAny(c.PublicHost, " \t")) {
 		add("public_host: %q must be a host name or IP only", c.PublicHost)
+	}
+	if c.ConnectIPPool != "" {
+		if c.ConnectUDPAddr == "" {
+			add("connect_ip_pool: connect_udp_addr is required; CONNECT-IP is served on it")
+		}
+		p, err := netip.ParsePrefix(c.ConnectIPPool)
+		switch {
+		case err != nil:
+			add("connect_ip_pool: %q is not a prefix (for example 10.66.0.0/24)", c.ConnectIPPool)
+		case !p.Addr().Is4():
+			add("connect_ip_pool: %q must be IPv4", c.ConnectIPPool)
+		case p.Bits() > 30:
+			add("connect_ip_pool: %q must be a /30 or larger", c.ConnectIPPool)
+		}
+		if c.TunName == "" {
+			add("tun_name: must not be empty when connect_ip_pool is set")
+		}
 	}
 	if c.ConnectUDPAddr != "" {
 		validUDPListen("connect_udp_addr", c.ConnectUDPAddr, add)
