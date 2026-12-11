@@ -20,6 +20,11 @@
 #   9. the Doppler Proxy extension, loaded in that Chromium, loads the target with
 #      its saved login, refuses a wrong password, and sets the proxy back to direct
 #      when disconnected (needs node 22 or later on the host)
+#  10. Firefox ESR, through Marionette, runs the same extension checks, plus a
+#      fresh profile with the wrong password and the settings page's permission notice
+#  11. CONNECT-UDP over HTTP/3 on B's UDP 443: a datagram reaches a UDP echo on the
+#      master and comes back; a host outside the ACL gets 403; no or a wrong
+#      password gets 407
 #
 # Everything the script starts is removed when it exits.
 #
@@ -335,6 +340,42 @@ docker cp "$tmp/b-ca.crt" "$F:/tmp/b-ca.crt"
 docker exec $F sh -c 'mkdir -p $HOME/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password && certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n doppler -i /tmp/b-ca.crt'
 fresh_port=$(browser_start $F)
 if cdp_check "$fresh_port" 1; then pass "9c extension, fresh browser: a wrong password is refused"; else fail "9c extension, fresh browser: a wrong password is refused"; fi
+
+# CONNECT-UDP: B serves HTTP/3 on UDP 443 with a restart (connect_udp_addr needs
+# one). The client runs in the master's container, against a UDP echo there.
+echo "Enabling CONNECT-UDP on B..."
+edit_config $B "s.replace('public_host: \"\"', 'public_host: \"$B\"') + '\nconnect_udp_addr: \"0.0.0.0:443\"\n'"
+docker exec $B systemctl restart doppler
+if wait_for $B "CONNECT-UDP (HTTP/3) listening" 60; then pass "11a B listens for CONNECT-UDP on UDP 443"; else fail "11a B listens for CONNECT-UDP on UDP 443"; fi
+if wait_for $B "restored version 7 from" 60; then :; else echo "note: B did not report restoring version 7 after the restart"; fi
+
+cat > "$tmp/udp-echo.py" <<'PYEOF'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("0.0.0.0", int(sys.argv[1])))
+while True:
+    data, addr = s.recvfrom(2048)
+    s.sendto(data, addr)
+PYEOF
+docker cp "$tmp/udp-echo.py" "$M:/tmp/udp-echo.py"
+docker exec -d $M python3 /tmp/udp-echo.py 9999
+sleep 1
+(cd "$repo" && go build -o "$tmp/udpcheck" ./cmd/udpcheck) || exit 1
+docker cp "$tmp/udpcheck" "$M:/tmp/udpcheck"
+docker cp "$tmp/b-ca.crt" "$M:/tmp/b-ca.crt"
+
+# udp_check TARGET [USER:PASSWORD]: one tunnel from the master through B.
+udp_check() {
+  docker exec "$M" /tmp/udpcheck -ca /tmp/b-ca.crt -server "$B:443" -target "$1" ${2:+-auth "$2"}
+}
+out=$(udp_check "$M:9999" "tester:$pw" || true)
+if printf '%s\n' "$out" | grep -q "echo=ok"; then pass "11b a datagram reaches the target through B and comes back"; else fail "11b a datagram reaches the target through B and comes back ($out)"; fi
+out=$(udp_check "other.test:9999" "tester:$pw" || true)
+if printf '%s\n' "$out" | grep -q "status=403"; then pass "11c a host outside the ACL is refused (403)"; else fail "11c a host outside the ACL is refused (403) ($out)"; fi
+out=$(udp_check "$M:9999" "tester:wrong-password" || true)
+if printf '%s\n' "$out" | grep -q "status=407"; then pass "11d a wrong password is refused (407)"; else fail "11d a wrong password is refused (407) ($out)"; fi
+out=$(udp_check "$M:9999" || true)
+if printf '%s\n' "$out" | grep -q "status=407"; then pass "11e no credentials is refused (407)"; else fail "11e no credentials is refused (407) ($out)"; fi
 
 # Firefox: the extension in Firefox ESR, driven through Marionette inside the
 # container. FF runs the login, ACL and disconnect checks; FFF is a fresh

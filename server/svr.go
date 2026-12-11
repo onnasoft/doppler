@@ -17,12 +17,21 @@ import (
 // server for TLS connections that shares the same handler. The TLS server is
 // nil when TLS is disabled.
 func Configure() (*http.Server, *http.Server) {
+	svr, tlsSvr, _ := ConfigureWithProxy()
+	return svr, tlsSvr
+}
+
+// ConfigureWithProxy is Configure, and also returns the proxy that the servers
+// share. The CONNECT-UDP listener takes the same proxy, so both count toward
+// max_connections and use the same authentication and access log.
+func ConfigureWithProxy() (*http.Server, *http.Server, *handler.Proxy) {
 	r := mux.NewRouter()
 	r.Use(middleware.Cors)
 	r.HandleFunc("/proxy.pac", servePAC).Methods("GET")
 
 	conf, _ := config.GetConfig()
-	h := handler.ProxyHandler(r)
+	p := handler.NewProxy(r)
+	h := http.HandlerFunc(p.Handle)
 
 	server := &http.Server{
 		Addr:           conf.Addr,
@@ -47,7 +56,7 @@ func Configure() (*http.Server, *http.Server) {
 			TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){},
 		}
 	}
-	return server, tlsServer
+	return server, tlsServer, p
 }
 
 // ConfigureSync returns the server for the sync endpoints, or nil when

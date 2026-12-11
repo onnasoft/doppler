@@ -499,6 +499,95 @@ External Destinations
 
 Transparent redirection is provided by the surrounding network configuration and tools such as redsocks, not by Doppler itself.
 
+## CONNECT-UDP over HTTP/3
+
+Status: the listener, ACL, authentication and Go tests are in place. The container test, UDP limits and ACME are still open; the checkboxes at the end track them.
+
+CONNECT-UDP (RFC 9298) lets a client send UDP datagrams to a destination through the node. It runs over HTTP/3 (QUIC) on its own UDP listener, separate from the TCP CONNECT listener, which does not change.
+
+### Ports and network
+
+| Port | Protocol | Purpose | Change |
+| :-- | :-- | :-- | :-- |
+| 5000 | TCP | HTTP CONNECT and plain HTTP | none |
+| 5443 | TCP | TLS listener, PAC file | none |
+| 5444 | TCP | sync endpoints (master and replicas) | none |
+| 443 | UDP | CONNECT-UDP over HTTP/3 | **new** |
+
+- Open UDP 443 inbound in the cloud security group and in the host firewall.
+- Allow outbound UDP from the node. Destinations use UDP ports chosen by the client.
+- Doppler must bind UDP 443 as the `doppler` user. The shipped unit does not grant `CAP_NET_BIND_SERVICE`, so add it only on nodes that use CONNECT-UDP, with a drop-in:
+
+  ```ini
+  # /etc/systemd/system/doppler.service.d/connect-udp.conf
+  [Service]
+  AmbientCapabilities=CAP_NET_BIND_SERVICE
+  CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_SYS_RESOURCE CAP_NET_BIND_SERVICE
+  ```
+
+  Then run `systemctl daemon-reload` and `systemctl restart doppler`. Do not run the service as root for this. The client URI uses the port in `connect_udp_addr`, so a forwarded high port would have to be the public port too.
+- Networks that block QUIC or UDP 443 cannot connect. There is no TCP fallback in this design.
+
+### Certificate
+
+QUIC requires TLS 1.3 with a certificate valid for the name clients use. Set:
+
+- `public_host`: the name that resolves to the node, for example `eu1.proxy.onnasoft.us`.
+- `tls_cert` and `tls_key`: a server certificate for that name. A CA certificate is refused, as for `tls_addr`.
+
+Automatic certificates (ACME) are not implemented yet; until then the certificate is issued and renewed outside Doppler.
+
+### Configuration
+
+```yaml
+public_host: eu1.proxy.onnasoft.us
+tls_cert: /etc/doppler/tls/server.crt
+tls_key: /etc/doppler/tls/server.key
+connect_udp_addr: "0.0.0.0:443"
+auth:
+  enabled: true
+```
+
+- `connect_udp_addr` empty (the default) disables the listener.
+- `connect_udp_addr` requires `public_host`, `tls_cert` and `tls_key`.
+- Changing `connect_udp_addr` needs a restart. A reload (SIGHUP) does not rebind the listener.
+
+The client uses this URI template, with the same host and port as the node:
+
+```
+https://eu1.proxy.onnasoft.us:443/.well-known/masque/udp/{target_host}/{target_port}/
+```
+
+The `:authority` of each request must match the template host and port, as RFC 9298 requires.
+
+### Access control and authentication
+
+- The request carries `Proxy-Authorization: Basic ...` with the same users as the CONNECT listener. Failed logins count toward `auth.max_failures`.
+- The target is checked with the same ACL as CONNECT, by host name or IP, before any datagram is sent. Like CONNECT, the policy has no port rules.
+- Connections count toward `max_connections`.
+- Only the destinations the ACL approves are dialed.
+
+### Limits not yet applied to CONNECT-UDP
+
+`idle_timeout`, `max_tunnel_seconds` and `limit` apply to TCP tunnels only. A UDP association has no idle or byte limits yet. The access log also records `bytes_up` and `bytes_down` as 0 for CONNECT-UDP, because the relay library does not report them. These are known gaps to close before the feature is offered to customers.
+
+### Client
+
+Browsers do not use CONNECT-UDP as a proxy for general traffic, so the client is a native program. The planned Linux client uses `quic-go` with `masque-go`. The sample client in `masque-go/cmd/client` shows the request flow.
+
+### Checklist
+
+- [x] `connect_udp_addr` and `public_host` in config and validation
+- [x] HTTP/3 listener with `EnableDatagrams` (quic-go), started and stopped with the other listeners
+- [x] CONNECT-UDP handler: auth, ACL, dial only approved addresses, access log entries
+- [x] Config validation: certificate required, CA refused, `public_host` required
+- [x] Go tests: a datagram round trip, a blocked target, missing and wrong credentials
+- [x] Manual check with a standalone client against a running node: tunnel opens, datagram echoed, access log entry written
+- [x] Container test: UDP through the node, and a blocked destination (checks 11a–11e in `test/containers/run.sh`)
+- [ ] Ship the systemd drop-in for CAP_NET_BIND_SERVICE in the install steps for CONNECT-UDP nodes
+- [ ] Idle timeout, `max_tunnel_seconds` and byte limits for UDP
+- [ ] ACME certificates
+
 ## Technology Stack
 
 - **Language:** Go 1.26.

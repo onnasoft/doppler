@@ -99,7 +99,13 @@ if WARN:
 
 if E.get("ONLYBAD") == "1":
     set_settings(E["USER"], E["BADPASS"])
-    bad = page_text(E["GOOD"], 15)
+    try:
+        bad = page_text(E["GOOD"], 15)
+    except RuntimeError as e:
+        # Firefox asked for credentials (promptUserAndPass) and the dialog was
+        # dismissed: the proxy refused the password, so the page did not load.
+        bad = ""
+        print("note: credentials dialog appeared:", str(e)[:100], flush=True)
     report(E["MARKER"] not in bad, "firefox, fresh browser: a wrong password does not load the target", bad[:80])
 else:
     set_settings(E["USER"], E["PASS"])

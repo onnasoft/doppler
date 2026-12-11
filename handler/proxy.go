@@ -35,7 +35,9 @@ type Proxy struct {
 	slots chan struct{}
 }
 
-func ProxyHandler(fallback http.Handler) http.Handler {
+// NewProxy returns a Proxy whose connection limit is shared by every listener
+// that uses it, so max_connections applies to CONNECT and CONNECT-UDP together.
+func NewProxy(fallback http.Handler) *Proxy {
 	conf, _ := config.GetConfig()
 	p := &Proxy{
 		Fallback: fallback,
@@ -44,7 +46,11 @@ func ProxyHandler(fallback http.Handler) http.Handler {
 	if conf.MaxConnections > 0 {
 		p.slots = make(chan struct{}, conf.MaxConnections)
 	}
-	return http.HandlerFunc(p.Handle)
+	return p
+}
+
+func ProxyHandler(fallback http.Handler) http.Handler {
+	return http.HandlerFunc(NewProxy(fallback).Handle)
 }
 
 // acquire takes a connection slot. It returns false when the limit is reached.

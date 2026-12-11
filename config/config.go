@@ -75,20 +75,24 @@ type Sync struct {
 }
 
 type Config struct {
-	Auth         Auth   `yaml:"auth"`
-	Sync         Sync   `yaml:"sync"`
-	ACL          ACL    `yaml:"ACL"`
-	Limit        int64  `yaml:"limit"`
-	Addr         string `yaml:"addr"`
-	TLSAddr      string `yaml:"tls_addr"`
-	TLSCert      string `yaml:"tls_cert"`
-	TLSKey       string `yaml:"tls_key"`
-	PublicHost   string `yaml:"public_host"` // host clients use to reach this proxy, e.g. proxy.example.com
-	PACPort      int    `yaml:"pac_port"`    // port written into proxy.pac; 0 = the port of tls_addr
-	Logger       bool   `yaml:"logger"`
-	ReadTimeout  int    `yaml:"read_timeout"`
-	WriteTimeout int    `yaml:"write_timeout"`
-	IdleTimeout  int    `yaml:"idle_timeout"` // seconds without traffic before a tunnel is closed; 0 disables
+	Auth       Auth   `yaml:"auth"`
+	Sync       Sync   `yaml:"sync"`
+	ACL        ACL    `yaml:"ACL"`
+	Limit      int64  `yaml:"limit"`
+	Addr       string `yaml:"addr"`
+	TLSAddr    string `yaml:"tls_addr"`
+	TLSCert    string `yaml:"tls_cert"`
+	TLSKey     string `yaml:"tls_key"`
+	PublicHost string `yaml:"public_host"` // host clients use to reach this proxy, e.g. proxy.example.com
+	// ConnectUDPAddr is the UDP address of the CONNECT-UDP listener (HTTP/3 over
+	// QUIC, RFC 9298). Empty disables it. Requires public_host, tls_cert and tls_key.
+	// Changing it needs a restart.
+	ConnectUDPAddr string `yaml:"connect_udp_addr"`
+	PACPort        int    `yaml:"pac_port"` // port written into proxy.pac; 0 = the port of tls_addr
+	Logger         bool   `yaml:"logger"`
+	ReadTimeout    int    `yaml:"read_timeout"`
+	WriteTimeout   int    `yaml:"write_timeout"`
+	IdleTimeout    int    `yaml:"idle_timeout"` // seconds without traffic before a tunnel is closed; 0 disables
 	// MaxConnections caps concurrent proxied connections (tunnels and forwarded
 	// requests). Extra requests get 503. 0 means no limit.
 	MaxConnections int `yaml:"max_connections"`

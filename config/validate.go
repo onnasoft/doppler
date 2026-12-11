@@ -96,6 +96,26 @@ func validate(c Config, shared bool) []string {
 	if c.PublicHost != "" && (strings.Contains(c.PublicHost, "/") || strings.ContainsAny(c.PublicHost, " \t")) {
 		add("public_host: %q must be a host name or IP only", c.PublicHost)
 	}
+	if c.ConnectUDPAddr != "" {
+		validUDPListen("connect_udp_addr", c.ConnectUDPAddr, add)
+		if c.PublicHost == "" {
+			add("connect_udp_addr: public_host is required; clients build the CONNECT-UDP URI from it")
+		}
+		if c.TLSCert == "" || c.TLSKey == "" {
+			add("connect_udp_addr: tls_cert and tls_key are required; QUIC needs TLS 1.3")
+		} else if !shared {
+			for field, p := range map[string]string{"tls_cert": c.TLSCert, "tls_key": c.TLSKey} {
+				if _, err := os.Stat(p); err != nil {
+					add("%s: cannot read %q: %v", field, p, err)
+				}
+			}
+			if isCA, err := certIsCA(c.TLSCert); err != nil {
+				add("tls_cert: %v", err)
+			} else if isCA {
+				add("tls_cert: %q is a CA certificate; use the server certificate for connect_udp_addr", c.TLSCert)
+			}
+		}
+	}
 	if c.PACPort < 0 || c.PACPort > 65535 {
 		add("pac_port: %d must be between 1 and 65535, or 0 to use the tls_addr port", c.PACPort)
 	}
@@ -229,6 +249,19 @@ func validACLEntry(e string) string {
 		}
 	}
 	return ""
+}
+
+// validUDPListen checks a host:port UDP listen address, the same way validListen
+// checks TCP ones.
+func validUDPListen(field, value string, add func(string, ...any)) {
+	_, port, err := net.SplitHostPort(value)
+	if err != nil {
+		add("%s: %q is not host:port", field, value)
+		return
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		add("%s: port %q is not in 1-65535", field, port)
+	}
 }
 
 // certIsCA reports whether the first certificate in the PEM file at path is a

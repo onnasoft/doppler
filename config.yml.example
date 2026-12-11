@@ -4,6 +4,7 @@ tls_addr: ""       # e.g. ":5443"
 tls_cert: ""       # path to PEM certificate, required when tls_addr is set
 tls_key: ""        # path to PEM private key, required when tls_addr is set
 public_host: ""    # domain used in proxy.pac; empty = Host header of the request
+# connect_udp_addr: "0.0.0.0:443"   # CONNECT-UDP over HTTP/3 (UDP). Needs public_host, tls_cert, tls_key. See README.
 logger: false
 access_log: true
 # metrics_addr: ":9100"        # separate listener for /metrics; empty = disabled. The installer sets 127.0.0.1:9100

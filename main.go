@@ -55,9 +55,13 @@ func main() {
 		go syncer.Run(stop)
 	}
 
-	svr, tlsSvr := server.Configure()
+	svr, tlsSvr, proxy := server.ConfigureWithProxy()
 	syncSvr := server.ConfigureSync()
 	metricsSvr := server.ConfigureMetrics()
+	udpSvr, udpProxy, err := server.ConfigureConnectUDP(proxy)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	if tlsSvr != nil {
 		if conf.TLSCert == "" || conf.TLSKey == "" {
@@ -94,6 +98,15 @@ func main() {
 		log.Println("Sync endpoints listening on " + syncSvr.Addr)
 		go func() {
 			if err := syncSvr.ServeTLS(syncConn, conf.TLSCert, conf.TLSKey); err != nil && err != http.ErrServerClosed {
+				log.Fatal(err)
+			}
+		}()
+	}
+
+	if udpSvr != nil {
+		log.Println("CONNECT-UDP (HTTP/3) listening on " + udpSvr.Addr)
+		go func() {
+			if err := udpSvr.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Fatal(err)
 			}
 		}()
@@ -146,6 +159,12 @@ func main() {
 
 	// Tunnels are hijacked, so the HTTP shutdown does not wait for them; close them first.
 	handler.CloseTunnels()
+	if udpProxy != nil {
+		udpProxy.Close()
+	}
+	if udpSvr != nil {
+		udpSvr.Close()
+	}
 	// Replica streams never end on their own; end them so the server can stop.
 	replica.CloseStreams()
 	ctx, done := context.WithTimeout(context.Background(), shutdownGrace)
