@@ -32,7 +32,8 @@ func main() {
 	if errs := config.Validate(conf); len(errs) > 0 {
 		log.Fatalf("invalid configuration:\n  - %s", strings.Join(errs, "\n  - "))
 	}
-	if strings.EqualFold(conf.ACL.Mode, "vpn") {
+	vpnMode := strings.EqualFold(conf.Mode, "vpn")
+	if vpnMode {
 		for _, e := range utils.SpecialPermits(conf.ACL.Permit) {
 			log.Printf("ACL.mode is vpn: permit %q is an intranet address and has no effect", e)
 		}
@@ -61,6 +62,7 @@ func main() {
 		go syncer.Run(stop)
 	}
 
+	var vpnRouter *server.VPNRouter
 	svr, tlsSvr, proxy := server.ConfigureWithProxy()
 	syncSvr := server.ConfigureSync()
 	metricsSvr := server.ConfigureMetrics()
@@ -78,16 +80,27 @@ func main() {
 			log.Fatal("invalid TLS certificate/key: ", err)
 		}
 
-		tlsConn, err := net.Listen("tcp", tlsSvr.Addr)
-		if err != nil {
-			log.Fatal(err)
-		}
-		log.Println("TLS server listening on " + tlsSvr.Addr)
-		go func() {
-			if err := tlsSvr.ServeTLS(tlsConn, conf.TLSCert, conf.TLSKey); err != nil && err != http.ErrServerClosed {
+		if vpnMode {
+			// The TLS port is shared with the fallback: the router serves the proxy
+			// for public_host and relays every other connection unchanged.
+			router, err := server.ServeVPN(tlsSvr, conf)
+			if err != nil {
 				log.Fatal(err)
 			}
-		}()
+			vpnRouter = router
+			log.Printf("vpn mode: TLS on %s for %s, other connections relayed to %s", conf.TLSAddr, conf.PublicHost, conf.Fallback)
+		} else {
+			tlsConn, err := net.Listen("tcp", tlsSvr.Addr)
+			if err != nil {
+				log.Fatal(err)
+			}
+			log.Println("TLS server listening on " + tlsSvr.Addr)
+			go func() {
+				if err := tlsSvr.ServeTLS(tlsConn, conf.TLSCert, conf.TLSKey); err != nil && err != http.ErrServerClosed {
+					log.Fatal(err)
+				}
+			}()
+		}
 	}
 
 	if syncSvr != nil {
@@ -118,16 +131,20 @@ func main() {
 		}()
 	}
 
-	conn, err := net.Listen("tcp", svr.Addr)
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Println("Server listening on " + svr.Addr)
-	go func() {
-		if err := svr.Serve(conn); err != nil && err != http.ErrServerClosed {
+	// In vpn mode the plain listener (addr) is not started: credentials are only
+	// accepted over TLS, so the node serves the proxy on tls_addr alone.
+	if !vpnMode {
+		conn, err := net.Listen("tcp", svr.Addr)
+		if err != nil {
 			log.Fatal(err)
 		}
-	}()
+		log.Println("Server listening on " + svr.Addr)
+		go func() {
+			if err := svr.Serve(conn); err != nil && err != http.ErrServerClosed {
+				log.Fatal(err)
+			}
+		}()
+	}
 
 	if metricsSvr != nil {
 		metricsConn, err := net.Listen("tcp", metricsSvr.Addr)
@@ -181,10 +198,15 @@ func main() {
 	if metricsSvr != nil {
 		metricsSvr.Shutdown(ctx)
 	}
+	if vpnRouter != nil {
+		vpnRouter.Close()
+	}
 	if tlsSvr != nil {
 		tlsSvr.Shutdown(ctx)
 	}
-	if err := svr.Shutdown(ctx); err != nil {
-		log.Println("shutdown:", err)
+	if !vpnMode {
+		if err := svr.Shutdown(ctx); err != nil {
+			log.Println("shutdown:", err)
+		}
 	}
 }

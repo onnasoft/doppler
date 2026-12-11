@@ -47,17 +47,45 @@ func TestConnectUDPRejectsBadAddress(t *testing.T) {
 	}
 }
 
-func TestACLModeValues(t *testing.T) {
-	for _, mode := range []string{"", "vpn", "intranet", "VPN"} {
+func TestModeValues(t *testing.T) {
+	for _, mode := range []string{"", "intranet", "INTRANET"} {
 		c := base()
-		c.ACL.Mode = mode
+		c.Mode = mode
 		if errs := Validate(c); len(errs) > 0 {
 			t.Errorf("mode %q rejected: %v", mode, errs)
 		}
 	}
 	c := base()
-	c.ACL.Mode = "lan"
-	if !errorsContain(Validate(c), "ACL.mode") {
+	c.Mode = "lan"
+	if !errorsContain(Validate(c), "mode:") {
 		t.Error("unknown mode not reported")
+	}
+}
+
+func TestVPNModeRequirements(t *testing.T) {
+	c := base()
+	c.Mode = "vpn"
+	errs := Validate(c)
+	for _, want := range []string{"public_host is required", "tls_addr, tls_cert and tls_key are required", "fallback"} {
+		if !errorsContain(errs, want) {
+			t.Errorf("vpn without %q not reported: %v", want, errs)
+		}
+	}
+	c.Fallback = "http://127.0.0.1:8080"
+	if !errorsContain(Validate(c), "must be an https:// URL") {
+		t.Error("plain http fallback accepted")
+	}
+	c.Fallback = "https://127.0.0.1"
+	if !errorsContain(Validate(c), "must include a host and a port") {
+		t.Error("fallback without port accepted")
+	}
+	c.Fallback = "https://127.0.0.1:8443"
+	c.PublicHost = "vpn.example.com"
+	c.TLSAddr = "0.0.0.0:443"
+	c.TLSCert = "/nonexistent.crt"
+	c.TLSKey = "/nonexistent.key"
+	errs = Validate(c)
+	if errorsContain(errs, "fallback") || errorsContain(errs, "public_host is required") || errorsContain(errs, "tls_addr, tls_cert") {
+		t.Errorf("complete vpn configuration rejected: %v", errs)
 	}
 }

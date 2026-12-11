@@ -204,7 +204,7 @@ func (h *Proxy) HandleHTTP(w http.ResponseWriter, req *http.Request, ev *utils.A
 		host, _, _ = net.SplitHostPort(host)
 	}
 
-	d := utils.DecideACL(host, conf.ACL)
+	d := utils.DecideConfig(host, conf)
 	if ev != nil {
 		ev.SetDecision(d.Allowed, d.Reason, resolvedStrings(d.IPs))
 	}
@@ -351,7 +351,7 @@ func (h *Proxy) HandleConnect(w http.ResponseWriter, req *http.Request, ev *util
 		host, _, _ = net.SplitHostPort(host)
 	}
 
-	d := utils.DecideACL(host, conf.ACL)
+	d := utils.DecideConfig(host, conf)
 	if ev != nil {
 		ev.SetDecision(d.Allowed, d.Reason, resolvedStrings(d.IPs))
 	}

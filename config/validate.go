@@ -74,10 +74,21 @@ func validate(c Config, shared bool) []string {
 		}
 	}
 
-	switch m := strings.ToLower(c.ACL.Mode); m {
+	switch m := strings.ToLower(c.Mode); m {
 	case "", "vpn", "intranet":
 	default:
-		add("ACL.mode: must be \"vpn\", \"intranet\" or empty (got %q)", c.ACL.Mode)
+		add("mode: must be \"vpn\", \"intranet\" or empty (got %q)", c.Mode)
+	}
+	if strings.EqualFold(c.Mode, "vpn") {
+		if c.PublicHost == "" {
+			add("mode vpn: public_host is required; the proxy is selected by that name")
+		}
+		if c.TLSAddr == "" || c.TLSCert == "" || c.TLSKey == "" {
+			add("mode vpn: tls_addr, tls_cert and tls_key are required")
+		}
+		if msg := validFallback(c.Fallback); msg != "" {
+			add("fallback: %s", msg)
+		}
 	}
 	if d := strings.ToLower(c.ACL.Default); d != "permit" && d != "block" {
 		add("ACL.default: must be \"permit\" or \"block\" (got %q)", c.ACL.Default)
@@ -267,6 +278,18 @@ func validUDPListen(field, value string, add func(string, ...any)) {
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		add("%s: port %q is not in 1-65535", field, port)
 	}
+}
+
+// validFallback checks the vpn-mode fallback: an https URL with a host and a port.
+func validFallback(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return fmt.Sprintf("%q must be an https:// URL", raw)
+	}
+	if u.Hostname() == "" || u.Port() == "" {
+		return fmt.Sprintf("%q must include a host and a port, for example https://127.0.0.1:8443", raw)
+	}
+	return ""
 }
 
 // certIsCA reports whether the first certificate in the PEM file at path is a

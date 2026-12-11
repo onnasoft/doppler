@@ -98,7 +98,7 @@ func (u *UDPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The ACL is host based, as for CONNECT: the port is not part of the policy.
-	d := utils.DecideACL(host, conf.ACL)
+	d := utils.DecideConfig(host, conf)
 	ev.SetDecision(d.Allowed, d.Reason, resolvedStrings(d.IPs))
 	if !d.Allowed {
 		http.Error(w, "Forbidden", http.StatusForbidden)

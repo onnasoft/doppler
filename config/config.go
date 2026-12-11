@@ -41,12 +41,6 @@ type ACL struct {
 	// BlockSpecialRanges denies loopback, private, link-local and other reserved
 	// addresses unless they are explicitly permitted by IP or CIDR.
 	BlockSpecialRanges bool `yaml:"block_special_ranges"`
-	// Mode selects the intranet policy as one setting:
-	//   "vpn"       intranet addresses are always denied, even when permitted by
-	//               IP, CIDR or name, and block_special_ranges has no effect.
-	//   "intranet"  intranet addresses follow the normal ACL (no special-range denial).
-	//   ""          the legacy behaviour: block_special_ranges decides.
-	Mode string `yaml:"mode"`
 }
 
 // Sync makes this instance a replica of a shared configuration. Sources are
@@ -81,6 +75,19 @@ type Sync struct {
 }
 
 type Config struct {
+	// Mode selects how the node behaves as a VPN:
+	//   "vpn"       intranet addresses are always denied, even when permitted by
+	//               IP, CIDR or name (block_special_ranges has no effect); the
+	//               plain listener (addr) is not started; tls_addr serves the proxy
+	//               for public_host, and any other connection is relayed unchanged
+	//               to fallback.
+	//   "intranet"  intranet addresses follow the normal ACL.
+	//   ""          the legacy behaviour: block_special_ranges decides.
+	// Mode is local to each node; it is not part of the shared configuration.
+	Mode string `yaml:"mode"`
+	// Fallback is the https://host:port that receives, untouched, every connection
+	// in vpn mode that is not for public_host (for example the web server).
+	Fallback   string `yaml:"fallback"`
 	Auth       Auth   `yaml:"auth"`
 	Sync       Sync   `yaml:"sync"`
 	ACL        ACL    `yaml:"ACL"`

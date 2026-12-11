@@ -79,10 +79,11 @@ func Decide(host string, permitList, blockList []string, defaultPolicy string, b
 	return decide(host, permitList, blockList, defaultPolicy, blockSpecial, false)
 }
 
-// DecideACL applies the ACL from the configuration, including ACL.mode. In vpn
-// mode a special-purpose address is denied before any permit is considered.
-func DecideACL(host string, acl config.ACL) Decision {
-	switch strings.ToLower(acl.Mode) {
+// DecideConfig applies the ACL of conf, including the root mode. In vpn mode a
+// special-purpose address is denied before any permit is considered.
+func DecideConfig(host string, conf config.Config) Decision {
+	acl := conf.ACL
+	switch strings.ToLower(conf.Mode) {
 	case "vpn":
 		return decide(host, acl.Permit, acl.Block, acl.Default, true, true)
 	case "intranet":

@@ -25,7 +25,8 @@
 #  11. CONNECT-UDP over HTTP/3 on B's UDP 443: a datagram reaches a UDP echo on the
 #      master and comes back; a host outside the ACL gets 403; no or a wrong
 #      password gets 407
-#  12. with ACL.mode vpn, a private address is refused even when its name is permitted
+#  12. vpn mode (root setting): TLS on 443 for the proxy with the real client address,
+#      other names relayed to a fallback, the private address refused
 #
 # Everything the script starts is removed when it exits.
 #
@@ -407,32 +408,81 @@ if ff_run $FFF 1; then pass "10b extension in fresh Firefox: a wrong password is
 # Without the private-window permission, Firefox refuses the proxy change, and the settings page must say how to fix it.
 if ff_run $FFW "" 1; then pass "10c without the private-window permission, the settings page shows the steps"; else fail "10c without the private-window permission, the settings page shows the steps"; fi
 
-# Intranet: with ACL.mode vpn, B refuses the master even though the master's
-# name is permitted. The master is on the test network, so its address is private.
+# vpn mode: the node serves the proxy on TLS 443 for B's name, and relays every
+# other connection, untouched, to a fallback web server on the same node. The
+# plain listener is not started. The master's address is private, so with
+# mode vpn it is refused even though its name is permitted.
 cat > "$tmp/shared-vpn.yml" <<EOF2
 ACL:
   default: block
-  mode: vpn
   permit:
     - "example.com"
     - "$M"
 auth:
   enabled: true
-  max_failures: 5
+  max_failures: 6
   users:
     tester: "$hash_pw"
 EOF2
 docker cp "$tmp/shared-vpn.yml" "$M:/tmp/shared.yml"
 docker exec $M snapshot publish -key /etc/doppler/master-k2/master.key -config /tmp/shared.yml -out /etc/doppler/snapshot.json >/dev/null
-if wait_for $B "applied version 8 from" 120; then pass "12a B applied version 8 (mode vpn)"; else fail "12a B applied version 8 (mode vpn)"; fi
-vpn_intranet=$(docker exec $B curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
-  --proxy https://127.0.0.1:5443 --proxy-cacert /etc/doppler/certs/ca.crt \
-  -U "tester:$pw" "http://$M:8000/index.html")
-if [ "$vpn_intranet" = 403 ]; then pass "12b vpn mode: the master (private address) is refused although its name is permitted"; else fail "12b vpn mode: the master (private address) is refused although its name is permitted (status $vpn_intranet)"; fi
+if wait_for $B "applied version 8 from" 120; then pass "12a B applied version 8 (login, ACL)"; else fail "12a B applied version 8 (login, ACL)"; fi
+
+# The fallback: a small HTTPS server on 127.0.0.1:8443, with its own certificate.
+cat > "$tmp/web.py" <<'PYEOF'
+import http.server, ssl, os
+os.chdir("/srv/web")
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), http.server.SimpleHTTPRequestHandler)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain("/tmp/web.crt", "/tmp/web.key")
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()
+PYEOF
+docker exec $B sh -c 'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /tmp/web.key -out /tmp/web.crt -days 1 -subj /CN=web.test -addext "subjectAltName=DNS:web.test" >/dev/null 2>&1 && mkdir -p /srv/web && printf "fallback web page\n" > /srv/web/index.html'
+docker cp "$tmp/web.py" "$B:/tmp/web.py"
+docker exec -d $B python3 /tmp/web.py
+sleep 2
+
+# Switch B to vpn mode (a root setting): TLS on 443, plain listener off, fallback to the web server.
+docker cp "$B:/etc/doppler/config.yml" "$tmp/cfg.vpn"
+python3 - "$tmp/cfg.vpn" "$B" <<'PYEOF'
+import sys
+p, host = sys.argv[1], sys.argv[2]
+s = open(p).read()
+import re
+s, n = re.subn(r'^tls_addr:.*$', 'tls_addr: "0.0.0.0:443"', s, flags=re.M)
+if n != 1:
+    sys.exit("tls_addr line not found")
+s = s.replace('public_host: ""', 'public_host: "%s"' % host)
+s += '\nmode: vpn\nfallback: "https://127.0.0.1:8443"\n'
+open(p, 'w').write(s)
+PYEOF
+docker cp "$tmp/cfg.vpn" "$B:/etc/doppler/config.yml"
+docker exec $B sh -c 'chown doppler:nogroup /etc/doppler/config.yml && chmod 640 /etc/doppler/config.yml'
+docker exec $B systemctl restart doppler
+if wait_for $B "vpn mode: TLS on" 60; then pass "12b B runs in vpn mode (TLS on 443, plain listener off)"; else fail "12b B runs in vpn mode (TLS on 443, plain listener off)"; fi
+
+# The proxy answers for B's name through 443; the master is another client.
+vpn_proxy=$(docker exec $M curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy-insecure \
+  --proxy https://$B:443 -U "tester:$pw" http://example.com/)
+if [ "$vpn_proxy" = 200 ]; then pass "12c the proxy answers on 443 for B's name (200)"; else fail "12c the proxy answers on 443 for B's name (status $vpn_proxy)"; fi
+
+# Any other name reaches the fallback web server unchanged (passthrough).
+fallback=$(docker exec $M curl -s -k --max-time 15 --resolve web.test:443:$B https://web.test/)
+if [ "$fallback" = "fallback web page" ]; then pass "12d another name on 443 is relayed to the fallback web server"; else fail "12d another name on 443 is relayed to the fallback web server (got: $fallback)"; fi
+
+# The master's private address is refused even though its name is permitted.
+vpn_intranet=$(docker exec $M curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy-insecure \
+  --proxy https://$B:443 -U "tester:$pw" "http://$M:8000/index.html")
+if [ "$vpn_intranet" = 403 ]; then pass "12e vpn mode: the master's private address is refused (403) though its name is permitted"; else fail "12e vpn mode: the master's private address is refused (403) though its name is permitted (status $vpn_intranet)"; fi
+
+# The access log names the real client (the master), not a local relay.
+seen=$(docker exec $B sh -c "journalctl -u doppler --no-pager | grep '\"event\":\"connect\"' | tail -5")
+master_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $M)
+if printf '%s' "$seen" | grep -q "\"client\":\"$master_ip\""; then pass "12f the access log records the real client address ($master_ip)"; else fail "12f the access log records the real client address (expected $master_ip)"; fi
+
 out=$(udp_check "$M:9999" "tester:$pw" || true)
-if printf '%s\n' "$out" | grep -q "status=403"; then pass "12c vpn mode: CONNECT-UDP to the private address is refused (403)"; else fail "12c vpn mode: CONNECT-UDP to the private address is refused (403) ($out)"; fi
-vpn_public=$(proxy_code $B "$pw")
-if [ "$vpn_public" = 200 ]; then pass "12d vpn mode: a public destination is still allowed (200)"; else fail "12d vpn mode: a public destination is still allowed (status $vpn_public)"; fi
+if printf '%s\n' "$out" | grep -q "status=403"; then pass "12g vpn mode: CONNECT-UDP to the private address is refused (403)"; else fail "12g vpn mode: CONNECT-UDP to the private address is refused (403) ($out)"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; fi

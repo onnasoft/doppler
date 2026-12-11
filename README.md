@@ -110,21 +110,42 @@ With `block_special_ranges: true` (the default), addresses that are not meant to
 
 A special address is allowed only when it is explicitly permitted by IP or CIDR (for example `permit: [127.0.0.1]`), or when the name it belongs to is explicitly permitted. Set `block_special_ranges: false` to turn this off.
 
-### Intranet mode
+### Intranet mode and VPN mode
 
-`ACL.mode` is the single setting that decides whether intranet addresses (private, loopback, link-local and other special-purpose ranges) can be reached:
+`mode` is a root setting. It decides whether intranet addresses (private, loopback, link-local and other special-purpose ranges) can be reached:
 
 ```yaml
-ACL:
-  default: permit
-  mode: vpn        # or "intranet", or leave empty
+mode: vpn        # or "intranet", or leave empty
 ```
 
-- **`vpn`**: a special-purpose address is always denied, even when it is permitted by IP, CIDR or name. `block_special_ranges` has no effect. Use this when the node is sold as a VPN.
+- **`vpn`**: a special-purpose address is always denied, even when it is permitted by IP, CIDR or name. `block_special_ranges` has no effect. The node also changes how it listens (see below).
 - **`intranet`**: special-purpose addresses follow the normal ACL. They are reachable when the policy allows them.
 - **empty** (default): the legacy behaviour, controlled by `block_special_ranges` (default `true`).
 
-`mode` is part of the ACL, so a replica follows the master's mode, and a `vpn` replica denies intranet addresses even if the master's permit list names one. At startup, a `vpn` node logs each permit entry that names an intranet address, because that entry has no effect.
+`mode` is local to each node. It is not part of the shared configuration, so each replica sets its own.
+
+#### What changes in vpn mode
+
+- The plain listener (`addr`) is not started. The proxy is served only over TLS.
+- `tls_addr` (for example `0.0.0.0:443`) is shared with the fallback. The node reads the server name (SNI) of each TLS connection without decrypting it:
+  - a connection for `public_host` goes to the proxy, which sees the **real client address**;
+  - any other connection, including one without a name, is relayed unchanged to `fallback`.
+- `fallback` is an `https://host:port` URL, for example `https://127.0.0.1:8443`. It is the web server that answers the other names. The node does not terminate those connections.
+- `public_host`, `tls_addr`, `tls_cert`, `tls_key` and `fallback` are required.
+
+```yaml
+mode: vpn
+public_host: vpn.example.com
+tls_addr: "0.0.0.0:443"
+tls_cert: /etc/doppler/certs/fullchain.pem
+tls_key: /etc/doppler/certs/privkey.pem
+fallback: "https://127.0.0.1:8443"
+connect_udp_addr: "0.0.0.0:443"
+```
+
+Port 443 TCP and UDP belong to Doppler. Port 80 and the web server can stay where they are, with the web server on a loopback port that `fallback` names.
+
+At startup, a `vpn` node logs each `permit` entry that names an intranet address, because that entry has no effect.
 
 ### Policy evaluation
 
