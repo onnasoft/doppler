@@ -53,11 +53,14 @@ func selfSignedCert(t *testing.T) tls.Certificate {
 // dials a proxied connection to target with the given headers.
 func startConnectUDP(t *testing.T, acl config.ACL, auth config.Auth) (string, func(target string, hdr http.Header) (*masque.Conn, *http.Response, error)) {
 	t.Helper()
-	config.Set(config.Config{
-		Logger: false,
-		ACL:    acl,
-		Auth:   auth,
-	})
+	return startConnectUDPConf(t, config.Config{Logger: false, ACL: acl, Auth: auth})
+}
+
+// startConnectUDPConf is startConnectUDP with the whole configuration given, so
+// a test can set the tunnel limits.
+func startConnectUDPConf(t *testing.T, conf config.Config) (string, func(target string, hdr http.Header) (*masque.Conn, *http.Response, error)) {
+	t.Helper()
+	config.Set(conf)
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -221,4 +224,59 @@ func statusOf(rsp *http.Response) int {
 		return 0
 	}
 	return rsp.StatusCode
+}
+
+// A flow with no traffic is closed after idle_timeout, and the client sees the end.
+func TestConnectUDPIdleTimeoutClosesFlow(t *testing.T) {
+	echo := echoUDP(t)
+	_, dial := startConnectUDPConf(t, config.Config{
+		ACL:         config.ACL{Default: "block", Permit: []string{"127.0.0.1"}},
+		IdleTimeout: 1,
+	})
+
+	conn, rsp, err := dial(echo.String(), nil)
+	if err != nil {
+		t.Fatalf("dial: %v (status %v)", err, statusOf(rsp))
+	}
+	defer conn.Close()
+
+	start := time.Now()
+	conn.SetReadDeadline(time.Now().Add(6 * time.Second))
+	if _, _, err := conn.ReadFrom(make([]byte, 1500)); err == nil {
+		t.Fatal("expected the idle flow to end")
+	}
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("idle flow ended after %v, want about 1s", elapsed)
+	}
+}
+
+// A flow is closed at max_tunnel_seconds even while it keeps carrying traffic.
+func TestConnectUDPMaxTunnelClosesActiveFlow(t *testing.T) {
+	echo := echoUDP(t)
+	_, dial := startConnectUDPConf(t, config.Config{
+		ACL:              config.ACL{Default: "block", Permit: []string{"127.0.0.1"}},
+		IdleTimeout:      30,
+		MaxTunnelSeconds: 1,
+	})
+
+	conn, rsp, err := dial(echo.String(), nil)
+	if err != nil {
+		t.Fatalf("dial: %v (status %v)", err, statusOf(rsp))
+	}
+	defer conn.Close()
+
+	start := time.Now()
+	buf := make([]byte, 1500)
+	for time.Since(start) < 6*time.Second {
+		if _, err := conn.WriteTo([]byte("tick"), nil); err != nil {
+			break
+		}
+		conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		conn.ReadFrom(buf)
+		time.Sleep(100 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	if elapsed >= 5*time.Second {
+		t.Fatalf("active flow kept running for %v, want it closed at about 1s", elapsed)
+	}
 }

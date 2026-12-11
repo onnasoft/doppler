@@ -606,7 +606,7 @@ The `:authority` of each request must match the template host and port, as RFC 9
 
 ### Limits not yet applied to CONNECT-UDP
 
-`idle_timeout`, `max_tunnel_seconds` and `limit` apply to TCP tunnels only. A UDP association has no idle or byte limits yet. The access log also records `bytes_up` and `bytes_down` as 0 for CONNECT-UDP, because the relay library does not report them. These are known gaps to close before the feature is offered to customers.
+`idle_timeout`, `max_tunnel_seconds` and `limit` apply to UDP associations as they do to TCP tunnels: an association with no traffic for `idle_timeout` is closed, one open longer than `max_tunnel_seconds` is closed, and `limit` throttles each direction. `bytes_up` and `bytes_down` in the access log count the UDP payload bytes.
 
 ### Client
 
@@ -622,7 +622,7 @@ Browsers do not use CONNECT-UDP as a proxy for general traffic, so the client is
 - [x] Manual check with a standalone client against a running node: tunnel opens, datagram echoed, access log entry written
 - [x] Container test: UDP through the node, and a blocked destination (checks 11a–11e in `test/containers/run.sh`)
 - [ ] Ship the systemd drop-in for CAP_NET_BIND_SERVICE in the install steps for CONNECT-UDP nodes
-- [ ] Idle timeout, `max_tunnel_seconds` and byte limits for UDP
+- [x] Idle timeout, `max_tunnel_seconds`, rate limit and byte counts for UDP
 - [ ] ACME certificates
 
 ## Technology Stack

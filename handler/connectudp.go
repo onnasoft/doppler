@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -17,9 +18,10 @@ import (
 // shares the Proxy's connection limit, authentication and access log, and it
 // dials only the addresses the ACL approved.
 type UDPProxy struct {
-	h     *Proxy
-	tmpl  *uritemplate.Template
-	relay *masque.Proxy
+	h      *Proxy
+	tmpl   *uritemplate.Template
+	ctx    context.Context // parent of every flow; cancelled by Close
+	cancel context.CancelFunc
 }
 
 // NewUDPProxy returns the CONNECT-UDP handler. template is the RFC 9298 URI
@@ -30,12 +32,14 @@ func NewUDPProxy(h *Proxy, template string) (*UDPProxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &UDPProxy{h: h, tmpl: t, relay: &masque.Proxy{}}, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	return &UDPProxy{h: h, tmpl: t, ctx: ctx, cancel: cancel}, nil
 }
 
 // Close ends every relayed UDP flow. Call it when the service is shutting down.
 func (u *UDPProxy) Close() error {
-	return u.relay.Close()
+	u.cancel()
+	return nil
 }
 
 func (u *UDPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,13 +121,22 @@ func (u *UDPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ProxyConnectedSocket writes the 200 response, relays datagrams until the
-	// client closes the stream, and closes the UDP socket before it returns.
+	// The 200 response carries the capsule protocol header (RFC 9297), then the
+	// datagrams are relayed until either side ends or a limit is reached.
+	fw := flushOnHeader{w}
+	fw.Header().Set(http3.CapsuleProtocolHeader, "?1")
+	fw.WriteHeader(http.StatusOK)
 	ev.Status = http.StatusOK
 	h.Logger.RegisterWithLevel(utils.INFO, pr.Target, "CONNECT-UDP", http.StatusOK)
-	if err := u.relay.ProxyConnectedSocket(flushOnHeader{w}, pr, conn); err != nil {
-		ev.Reason = reasonUpstreamError
+
+	str := fw.HTTPStream()
+	lim := udpLimits{
+		idle:    idleTimeout(conf),
+		maxTime: maxTunnel(conf),
+		limitKB: conf.Limit,
 	}
+	counts := relayUDP(u.ctx, str, conn, lim)
+	ev.BytesUp, ev.BytesDown = counts.up, counts.down
 }
 
 // flushOnHeader sends the response header as soon as it is written. The HTTP/3
