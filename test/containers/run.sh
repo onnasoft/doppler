@@ -463,23 +463,25 @@ docker exec $B systemctl restart doppler
 if wait_for $B "vpn mode: TLS on" 60; then pass "12b B runs in vpn mode (TLS on 443, plain listener off)"; else fail "12b B runs in vpn mode (TLS on 443, plain listener off)"; fi
 
 # The proxy answers for B's name through 443; the master is another client.
+t0=$(docker exec $B date '+%Y-%m-%d %H:%M:%S' || true)
 vpn_proxy=$(docker exec $M curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy-insecure \
-  --proxy https://$B:443 -U "tester:$pw" http://example.com/)
+  --proxy https://$B:443 -U "tester:$pw" http://example.com/ || true)
 if [ "$vpn_proxy" = 200 ]; then pass "12c the proxy answers on 443 for B's name (200)"; else fail "12c the proxy answers on 443 for B's name (status $vpn_proxy)"; fi
 
 # Any other name reaches the fallback web server unchanged (passthrough).
-fallback=$(docker exec $M curl -s -k --max-time 15 --resolve web.test:443:$B https://web.test/)
+b_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $B)
+fallback=$(docker exec $M curl -s -k --max-time 15 --resolve "web.test:443:$b_ip" https://web.test/ || true)
 if [ "$fallback" = "fallback web page" ]; then pass "12d another name on 443 is relayed to the fallback web server"; else fail "12d another name on 443 is relayed to the fallback web server (got: $fallback)"; fi
 
 # The master's private address is refused even though its name is permitted.
 vpn_intranet=$(docker exec $M curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy-insecure \
-  --proxy https://$B:443 -U "tester:$pw" "http://$M:8000/index.html")
+  --proxy https://$B:443 -U "tester:$pw" "http://$M:8000/index.html" || true)
 if [ "$vpn_intranet" = 403 ]; then pass "12e vpn mode: the master's private address is refused (403) though its name is permitted"; else fail "12e vpn mode: the master's private address is refused (403) though its name is permitted (status $vpn_intranet)"; fi
 
 # The access log names the real client (the master), not a local relay.
-seen=$(docker exec $B sh -c "journalctl -u doppler --no-pager | grep '\"event\":\"connect\"' | tail -5")
+seen=$(docker exec $B sh -c "journalctl -u doppler --no-pager --since '$t0'" || true)
 master_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $M)
-if printf '%s' "$seen" | grep -q "\"client\":\"$master_ip\""; then pass "12f the access log records the real client address ($master_ip)"; else fail "12f the access log records the real client address (expected $master_ip)"; fi
+if printf '%s' "$seen" | grep -q "\"client\":\"$master_ip\"" && ! printf '%s' "$seen" | grep -q '"client":"127.0.0.1"'; then pass "12f the access log records the real client address ($master_ip), never 127.0.0.1"; else fail "12f the access log records the real client address (expected $master_ip)"; printf '%s\n' "$seen" | tail -3 | sed 's/^/  seen: /'; fi
 
 out=$(udp_check "$M:9999" "tester:$pw" || true)
 if printf '%s\n' "$out" | grep -q "status=403"; then pass "12g vpn mode: CONNECT-UDP to the private address is refused (403)"; else fail "12g vpn mode: CONNECT-UDP to the private address is refused (403) ($out)"; fi
